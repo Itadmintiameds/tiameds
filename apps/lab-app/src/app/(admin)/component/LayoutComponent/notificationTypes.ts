@@ -33,6 +33,15 @@ export const NOTIFICATION_POLL_MS = 60_000;
  */
 export const REVIEWER_ROLES = ["ADMIN"];
 
+/**
+ * Roles that have the User Profile page. Read notifications are moved there ("View All Notification"),
+ * so the bell only lists unread ones for these roles. SUPERADMIN has no such page and keeps the full list.
+ */
+export const PROFILE_ROLES = ["ADMIN", "TECHNICIAN", "DESKROLE"];
+
+/** Roles whose read notifications are kept on a profile page (the bell lists unread ones only). SUPERADMIN has it under Settings > Profile. */
+export const NOTIFICATION_HISTORY_ROLES = [...PROFILE_ROLES, "SUPERADMIN"];
+
 /** Roles that receive alerts about changes made by an ADMIN (tests / test references), across all labs. */
 export const SUPER_ADMIN_ROLES = ["SUPERADMIN"];
 

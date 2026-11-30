@@ -14,6 +14,8 @@ import VisitCancelledModal from "../component/LayoutComponent/VisitCancelledModa
 import { isCatalogRequestType } from "../../../../services/notificationServices";
 import { useNotificationCenter } from "../component/LayoutComponent/useNotificationCenter";
 import type { AppNotification } from "../component/LayoutComponent/notificationTypes";
+import { NOTIFICATION_HISTORY_ROLES } from "../component/LayoutComponent/notificationTypes";
+import { NotificationProvider } from "../component/LayoutComponent/NotificationContext";
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -45,6 +47,10 @@ const Layout = ({ children }: LayoutProps) => {
     markSeen([n.requestId]);
     setReviewRequestId(n.requestId);
   };
+
+  // Read notifications live on the User Profile page; the bell only lists unread ones for roles that have it.
+  const hasProfilePage = (user?.roles ?? []).some((r: string) => NOTIFICATION_HISTORY_ROLES.includes(r.toUpperCase()));
+  const bellNotifications = hasProfilePage ? notifications.filter((n) => !n.read) : notifications;
 
   // Keyboard shortcut handler for sidebar toggle (Ctrl + B)
   useEffect(() => {
@@ -141,7 +147,7 @@ const Layout = ({ children }: LayoutProps) => {
             currentLab={currentLab}
             handleChange={handleChange}
             onMenuToggle={() => setIsOpen(!isOpen)}
-            notifications={notifications}
+            notifications={bellNotifications}
             onNotificationClick={handleNotificationClick}
             onMarkAllNotificationsRead={isReviewer || isSuperAdmin ? undefined : markAllRead}
             onNotificationsOpen={refresh}
@@ -206,7 +212,9 @@ const Layout = ({ children }: LayoutProps) => {
               />
             </div>
             <div className="relative z-10 mx-auto max-w-full"> {/* Added max-w-full */}
-              {children}
+              <NotificationProvider value={{ notifications, onSelect: handleNotificationClick }}>
+                {children}
+              </NotificationProvider>
             </div>
           </div>
         </div>
