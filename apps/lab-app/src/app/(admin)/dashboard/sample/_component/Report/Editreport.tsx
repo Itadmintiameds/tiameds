@@ -928,7 +928,7 @@ matchedItems.forEach((reportItem, pointIndex) => {
       setShowModal(false);
       toast.success('Report updated successfully');
       // Edited report: send the updated version on WhatsApp if the bill is fully paid
-      requestWhatsAppReport(editPatient.visitId, 'report-edited');
+      requestWhatsAppReport(editPatient.visitId, 'report-edited', reportId);
     } catch (error) {
       toast.error('Failed to update report');
     } finally {

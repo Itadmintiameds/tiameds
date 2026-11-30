@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, MutableRefObject } from "react";
 import type { ReportPdfExporter } from "@/lib/whatsapp/whatsappReportBus";
+import { canvasToCompactJpeg, WHATSAPP_CAPTURE_SCALE } from "@/lib/whatsapp/compactPdfImage";
 //import Image from "next/image";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
@@ -905,6 +906,8 @@ const CommonReportView2 = ({
 }: CommonReportView2Props) => {
     const { currentLab } = useLabs();
     const reportRef = useRef<HTMLDivElement>(null);
+    // true only while the WhatsApp dispatcher builds its copy of the PDF
+    const compactPdfRef = useRef(false);
     const [printing, setPrinting] = useState(false);
     const { printType, setPrintType, isLetterhead, showLabHeader } = usePrintType();
     // How printReports() lays the report out and where it places it on the A4 sheet. Plain
@@ -1827,6 +1830,11 @@ const CommonReportView2 = ({
     const addCanvasAtCursor = (pdf: jsPDF, canvas: HTMLCanvasElement, xMm: number, yMm: number, widthMm: number, heightMm: number) => {
         // PNG (lossless) instead of JPEG: JPEG's chroma subsampling blurs/ghosts small bold text
         // (patient names, values) even at quality 1, and jsPDF's "FAST" compression compounds it.
+        if (compactPdfRef.current) {
+            // WhatsApp copy: smaller file (see compactPdfImage). Print keeps the lossless PNG below.
+            pdf.addImage(canvasToCompactJpeg(canvas), "JPEG", xMm, yMm, widthMm, heightMm, undefined, "FAST");
+            return;
+        }
         const imgData = canvas.toDataURL("image/png");
         pdf.addImage(imgData, "PNG", xMm, yMm, widthMm, heightMm, undefined, "NONE");
     };
@@ -2018,7 +2026,9 @@ const CommonReportView2 = ({
                 throw new PdfUserError("Selected reports are unavailable for printing");
             }
 
-            const renderScale = Math.max(2, Math.min((window.devicePixelRatio || 1) * 1.5, 3));
+            const renderScale = compactPdfRef.current
+                ? WHATSAPP_CAPTURE_SCALE
+                : Math.max(2, Math.min((window.devicePixelRatio || 1) * 1.5, 3));
             tempContainer = document.createElement("div");
             tempContainer.style.position = "absolute";
             tempContainer.style.left = "-9999px";
@@ -2400,7 +2410,14 @@ const CommonReportView2 = ({
     useEffect(() => {
         if (!pdfExportRef) return;
         pdfExportRef.current = {
-            build: generatePdfBlob,
+            build: async () => {
+                compactPdfRef.current = true;
+                try {
+                    return await generatePdfBlob();
+                } finally {
+                    compactPdfRef.current = false;
+                }
+            },
             isReady: () => selectedReportIds.length > 0 && !printing && !healthSnapshotLoading && !aiInsightsLoading,
         };
     });

@@ -15,6 +15,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ReportPdfExporter } from '@/lib/whatsapp/whatsappReportBus';
+import { canvasToCompactJpeg, WHATSAPP_CAPTURE_SCALE } from '@/lib/whatsapp/compactPdfImage';
 import { FaFileInvoiceDollar, FaFilePdf, FaPrint, FaSignature } from 'react-icons/fa';
 import Loader from '../common/Loader';
 import { MdDownloading } from "react-icons/md";
@@ -802,7 +803,7 @@ const PatientDetailsViewComponent = ({ patient, pdfExportRef }: PatientDetailsVi
   // dispatcher, so the bill a patient gets on WhatsApp is exactly the one the counter prints.
   // `strict` (WhatsApp) throws if any page fails to render; the buttons keep their lenient behaviour of
   // skipping a failed page.
-  const buildInvoicePdf = async (specificTransaction?: BillingTransaction, strict = false): Promise<jsPDF> => {
+  const buildInvoicePdf = async (specificTransaction?: BillingTransaction, strict = false, compact = false): Promise<jsPDF> => {
       const pages = generateInvoicePages();
       const transactions = patient?.visit?.billing?.transactions || [];
       const pdf = new jsPDF('p', 'mm', 'a4');
@@ -861,15 +862,19 @@ const PatientDetailsViewComponent = ({ patient, pdfExportRef }: PatientDetailsVi
                 logging: false,
                 useCORS: true,
                 allowTaint: true,
-                scale: PDF_CAPTURE_SCALE,
+                scale: compact ? WHATSAPP_CAPTURE_SCALE : PDF_CAPTURE_SCALE,
                 backgroundColor: INVOICE_COLORS.white
               });
 
-              const imgData = canvas.toDataURL('image/png');
               const imgWidth = PDF_IMAGE_WIDTH_MM;
               const imgHeight = (canvas.height * imgWidth) / canvas.width;
 
-              pdf.addImage(imgData, 'PNG', PDF_IMAGE_OFFSET_MM, PDF_IMAGE_OFFSET_MM, imgWidth, imgHeight, undefined, 'FAST');
+              if (compact) {
+                // WhatsApp copy: smaller file (see compactPdfImage). Print/download keep the lossless PNG.
+                pdf.addImage(canvasToCompactJpeg(canvas), 'JPEG', PDF_IMAGE_OFFSET_MM, PDF_IMAGE_OFFSET_MM, imgWidth, imgHeight, undefined, 'FAST');
+              } else {
+                pdf.addImage(canvas.toDataURL('image/png'), 'PNG', PDF_IMAGE_OFFSET_MM, PDF_IMAGE_OFFSET_MM, imgWidth, imgHeight, undefined, 'FAST');
+              }
 
               document.body.removeChild(tempDiv);
               resolve();
@@ -923,7 +928,7 @@ const PatientDetailsViewComponent = ({ patient, pdfExportRef }: PatientDetailsVi
   useEffect(() => {
     if (!pdfExportRef) return;
     pdfExportRef.current = {
-      build: async () => (await buildInvoicePdf(undefined, true)).output('blob'),
+      build: async () => (await buildInvoicePdf(undefined, true, true)).output('blob'),
       isReady: () => !isLoading && !isGeneratingPDF && !!invoiceRef.current,
     };
   });

@@ -20,6 +20,8 @@ interface CommonReportViewWrapperProps {
     // Lets the WhatsApp dispatcher pull the report PDF out of an off-screen render (new-format
     // reports only -- see CommonReportView2).
     pdfExportRef?: MutableRefObject<ReportPdfExporter | null>;
+    // Render just this one report of the visit (the WhatsApp dispatcher sends reports one by one).
+    onlyReportId?: number;
 }
 
 interface ApiReport {
@@ -111,7 +113,7 @@ const lookupPatientId = async (labId: number, visitId: number): Promise<number |
 };
 
 const CommonReportViewWrapper = (props: CommonReportViewWrapperProps) => {
-    const { visitId, patientData, pdfExportRef, ...restProps } = props;
+    const { visitId, patientData, pdfExportRef, onlyReportId, ...restProps } = props;
     const { currentLab } = useLabs();
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string>();
@@ -249,11 +251,13 @@ const CommonReportViewWrapper = (props: CommonReportViewWrapperProps) => {
     })();
 
     if (isNewFormat && Array.isArray(reports)) {
+        const visibleReports =
+            onlyReportId === undefined ? reports : reports.filter((report) => Number(report.reportId) === onlyReportId);
         return (
             <CommonReportView2
                 {...restProps}
                 patientData={effectivePatientData}
-                reportsData={reports}
+                reportsData={visibleReports}
                 storedObservation={storedObservation}
                 radiologyReports={radiologyReports}
                 pdfExportRef={pdfExportRef}
