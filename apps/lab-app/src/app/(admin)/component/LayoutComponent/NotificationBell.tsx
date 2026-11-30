@@ -25,16 +25,16 @@ interface NotificationBellProps {
 
 // Colors come from the global theme tokens in globals.css.
 // Note: in this palette `warning-*` is red and `danger-*` is yellow.
-const typeStyles: Record<NotificationType, { icon: React.ReactNode; bg: string }> = {
+export const typeStyles: Record<NotificationType, { icon: React.ReactNode; bg: string }> = {
   info: { icon: <FiInfo className="h-4 w-4 text-info-500" />, bg: "bg-info-50" },
   warning: { icon: <FiAlertTriangle className="h-4 w-4 text-danger-700" />, bg: "bg-danger-50" },
-  alert: { icon: <FiXCircle className="h-4 w-4 text-warning-600" />, bg: "bg-warning-50" },
+  alert: { icon: <FiBell className="h-4 w-4 text-danger-900" />, bg: "bg-danger-50" },
   approval: { icon: <FiClipboard className="h-4 w-4 text-primary-700" />, bg: "bg-primary-100" },
   approved: { icon: <FiCheckCircle className="h-4 w-4 text-success-700" />, bg: "bg-success-50" },
   rejected: { icon: <FiXCircle className="h-4 w-4 text-warning-600" />, bg: "bg-warning-50" },
 }; 
 
-const timeAgo = (iso: string) => {
+export const timeAgo = (iso: string) => {
   const diff = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
   if (isNaN(diff) || diff < 60) return "just now";
   if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;

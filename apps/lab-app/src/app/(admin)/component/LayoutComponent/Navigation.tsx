@@ -87,6 +87,13 @@ const baseNavigation: BaseNavigationItem[] = [
       { name: "Manage Members", href: "/dashboard/technicians", icon: ClipboardListIcon },
     ],
   },
+  // SUPERADMIN is excluded: they already have "Profile" under Settings.
+  {
+    name: "User Profile",
+    href: "/dashboard/user-profile",
+    icon: UserIcon,
+    allowedRoles: ["ADMIN", "TECHNICIAN", "DESKROLE"],
+  },
   // {
   //   name: "Inventory",
   //   icon: ShoppingCartIcon,

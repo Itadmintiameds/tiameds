@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
-import { FaRegEdit, FaUserAlt } from 'react-icons/fa';
+import { FaCalendarAlt, FaRegEdit, FaUserAlt } from 'react-icons/fa';
 import useUserStore from '@/context/userStore';
 import { getProfile, submitCertificateRequest, updateLabDetails, updateMyDetails } from '@/../services/profileService';
 import {
@@ -14,6 +14,7 @@ import {
 import Loader from '../../component/common/Loader';
 import { getRoleLabel } from '@/utils/roleLabels';
 import CertificateDropzone from './CertificateDropzone';
+import { ReadNotificationsTable, ReadNotificationsToggle } from '../../component/LayoutComponent/ReadNotifications';
 import { ORG_FIELDS, asText, inputClass } from './profileFields';
 import { COUNTRIES, STATES } from '@/app/onboarding/_lib/constants';
 import { maxLen, text, validateEmail, validatePhone, validatePin } from '@/app/onboarding/_lib/form';
@@ -170,6 +171,13 @@ const InputField = ({
 
 const ProfilePage = () => {
     const { updateUser } = useUserStore();
+    const [showNotifications, setShowNotifications] = useState(false);
+    const notificationsRef = useRef<HTMLElement>(null);
+
+    // Bring the freshly opened list into view
+    useEffect(() => {
+        if (showNotifications) notificationsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, [showNotifications]);
 
     const [profile, setProfile] = useState<ProfileData | null>(null);
     const [loading, setLoading] = useState(true);
@@ -375,8 +383,18 @@ const ProfilePage = () => {
     return (
         <div className="w-full p-4 bg-secondary-50 min-h-screen">
             <div className="w-full  mx-auto flex flex-col gap-4">
+                {/* Page title; the button at the far right opens the read notifications (last 30 days) */}
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                    <div>
+                        <h1 className="font-heading text-h5 text-pneutral-900">User Profile</h1>
+                        <p className="text-p3 text-pneutral-500">Your account details and notification history.</p>
+                    </div>
+                    <ReadNotificationsToggle open={showNotifications} onClick={() => setShowNotifications(v => !v)} />
+                </div>
+
                 {/* Header */}
-                <section className="bg-base-white rounded-lg p-6 shadow-xsm flex flex-col sm:flex-row sm:items-center gap-5">
+                <section className="bg-base-white rounded-lg shadow-xsm overflow-hidden">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-5 p-6">
                     <div className="w-20 h-20 shrink-0 rounded-full bg-secondary-600 text-pneutral-50 font-heading text-h4 flex items-center justify-center">
                         {initials}
                     </div>
@@ -396,10 +414,19 @@ const ProfilePage = () => {
                             ))}
                         </div>
                     </div>
-                    <div className="text-p2 text-pneutral-500 sm:text-right">
-                        <p>Member since {formatDate(user.createdAt)}</p>
-                        <p>Last updated {formatDate(user.updatedAt)}</p>
+                  </div>
+                  <div className="grid grid-cols-1 divide-y divide-pneutral-100 border-t border-pneutral-100 bg-secondary-50 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+                    <div className="flex items-center gap-3 px-6 py-3">
+                        <FaCalendarAlt className="h-4 w-4 text-secondary-700" />
+                        <span className="text-p2 text-pneutral-500">Member since</span>
+                        <span className="font-heading text-p3 text-pneutral-900">{formatDate(user.createdAt)}</span>
                     </div>
+                    <div className="flex items-center gap-3 px-6 py-3">
+                        <FaCalendarAlt className="h-4 w-4 text-secondary-700" />
+                        <span className="text-p2 text-pneutral-500">Last updated</span>
+                        <span className="font-heading text-p3 text-pneutral-900">{formatDate(user.updatedAt)}</span>
+                    </div>
+                  </div>
                 </section>
 
                 {gstinPending && (
@@ -564,7 +591,7 @@ const ProfilePage = () => {
                                                 {gstinRequest.rejectionReason ? `: ${gstinRequest.rejectionReason}` : ''}
                                             </span>
                                         ) : (
-                                            <span className="text-p2 text-pneutral-500">Changes need admin approval</span>
+                                            <span className="text-p2 text-pneutral-500">Changes need TiaMeds admin approval</span>
                                         )}
                                     </div>
                                     {gstinCertUrl && (
@@ -582,6 +609,14 @@ const ProfilePage = () => {
                         </div>
                     )}
                 </section>
+
+                {/* Opens below the profile so the details above never move */}
+                {showNotifications && (
+                    <section ref={notificationsRef} className="rounded-lg bg-base-white p-6 shadow-xsm scroll-mt-4">
+                        <h2 className="mb-4 font-heading text-h6 text-pneutral-900">Read Notifications</h2>
+                        <ReadNotificationsTable />
+                    </section>
+                )}
             </div>
         </div>
     );
