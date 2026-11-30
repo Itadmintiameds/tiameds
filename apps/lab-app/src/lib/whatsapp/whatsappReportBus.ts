@@ -12,6 +12,8 @@ export interface WhatsAppReportRequest {
     visitId: number;
     trigger: WhatsAppReportTrigger;
     document: WhatsAppDocument;
+    /** Report only: the one report that changed (an edit). Without it, every report not yet sent goes out. */
+    reportId?: number;
 }
 
 /**
@@ -39,8 +41,11 @@ export const subscribeToWhatsAppReportRequests = (listener: Listener): (() => vo
  * Ask for the visit's report to be sent on WhatsApp. Fire-and-forget and safe to call from any save
  * handler: it never throws and never blocks the caller's own flow.
  */
-export const requestWhatsAppReport = (visitId: number | undefined | null, trigger: WhatsAppReportTrigger): void =>
-    publish(visitId, trigger, 'report');
+export const requestWhatsAppReport = (
+    visitId: number | undefined | null,
+    trigger: WhatsAppReportTrigger,
+    reportId?: number | string | null
+): void => publish(visitId, trigger, 'report', reportId);
 
 /**
  * Ask for the visit's bill to be sent on WhatsApp. Same contract as `requestWhatsAppReport`: the
@@ -50,11 +55,17 @@ export const requestWhatsAppReport = (visitId: number | undefined | null, trigge
 export const requestWhatsAppBill = (visitId: number | undefined | null, trigger: WhatsAppReportTrigger): void =>
     publish(visitId, trigger, 'bill');
 
-function publish(visitId: number | undefined | null, trigger: WhatsAppReportTrigger, document: WhatsAppDocument): void {
+function publish(
+    visitId: number | undefined | null,
+    trigger: WhatsAppReportTrigger,
+    document: WhatsAppDocument,
+    reportId?: number | string | null
+): void {
     if (!visitId || !Number.isFinite(Number(visitId))) return;
+    const id = reportId !== undefined && reportId !== null && Number.isFinite(Number(reportId)) ? Number(reportId) : undefined;
     listeners.forEach((listener) => {
         try {
-            listener({ visitId: Number(visitId), trigger, document });
+            listener({ visitId: Number(visitId), trigger, document, reportId: id });
         } catch (error) {
             console.error('[whatsapp-report] listener failed', error);
         }

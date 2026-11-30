@@ -209,9 +209,9 @@ const DuePayment: React.FC<DuePaymentProps> = ({ patient, onClose, onPaymentSucc
       setPaymentSuccess(true);
 
       // Payment taken after reports were already generated: once the bill is fully settled, send all
-      // reports -- and then the bill itself -- on WhatsApp. The dispatcher re-checks the bill itself,
-      // so a partial payment is a no-op. (The backend allows one WhatsApp message per visit per minute,
-      // so the second of the two is held back by the dispatcher and follows about a minute later.)
+      // reports not yet sent (one PDF each) and the bill on WhatsApp, in one request. The dispatcher
+      // re-checks the bill itself, so a partial payment is a no-op, and it remembers what was already
+      // delivered, so nothing goes out twice.
       if (payload.paymentStatus === PaymentStatus.PAID) {
         requestWhatsAppReport(patient?.visit?.visitId, 'payment-completed');
         requestWhatsAppBill(patient?.visit?.visitId, 'payment-completed');
