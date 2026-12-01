@@ -19,6 +19,7 @@ import type { HealthSnapshot, HealthSnapshotTest, HealthSnapshotTestResult } fro
 import type { AiClinicalObservation, AiReportInsights } from "@/types/aiInsights";
 import type { AiHistoryPoint, AiTestFinding } from "@/lib/ai/labReportPrompt";
 import { buildObservationContentHash, toAiClinicalObservation, toAiReportInsights } from "@/lib/ai/aiClinicalObservation";
+import AiInsightsEditor from "./AiInsightsEditor";
 import PrintTypeSelect from "@/components/PrintTypeSelect";
 import { usePrintType } from "@/hooks/usePrintType";
 import { A4_WIDTH_MM, LETTERHEAD_MARGINS, LETTERHEAD_PRINT_FRAME_MM, PRINT_TYPE_OPTIONS } from "@/utils/printType";
@@ -938,6 +939,13 @@ const CommonReportView2 = ({
     // values that are no longer there. What the report renders is `aiInsights` below, which
     // prefers the saved observation.
     const [generated, setGenerated] = useState<{ hash: string; insights: AiReportInsights } | null>(null);
+    // Freshly generated insights awaiting the user's review/edit; saved only on confirm.
+    const [reviewDraft, setReviewDraft] = useState<{
+        hash: string;
+        insights: AiReportInsights;
+        labId: number | string;
+        visitId: number | string;
+    } | null>(null);
     const [aiInsightsLoading, setAiInsightsLoading] = useState(false);
     const [aiInsightsError, setAiInsightsError] = useState<string | null>(null);
     const [healthSnapshotFetched, setHealthSnapshotFetched] = useState(false);
@@ -1410,6 +1418,36 @@ const CommonReportView2 = ({
     const generatedInsights = generated?.hash === contentHash ? generated.insights : null;
     const aiInsights = storedInsights ?? generatedInsights;
 
+    // Best-effort save: the report is already on screen either way, so a failed write only
+    // costs the next device to open this visit one more generation. Logged, not swallowed.
+    const persistInsights = (
+        labId: number | string | undefined,
+        visitId: number | string | null | undefined,
+        insights: AiReportInsights,
+        hash: string
+    ) => {
+        if (!labId || visitId == null) return;
+        saveAiClinicalObservation(labId, visitId,toAiClinicalObservation(insights, hash)).catch((err) => {
+            console.warn(
+                `[report] could not save AI observations for visit ${visitId}; they will be regenerated on the next open.`,
+                err
+            );
+        });
+    };
+
+    const handleConfirmReview = (edited: AiReportInsights) => {
+        if (!reviewDraft) return;
+        setGenerated({ hash: reviewDraft.hash, insights: edited });
+        persistInsights(reviewDraft.labId, reviewDraft.visitId, edited, reviewDraft.hash);
+        setReviewDraft(null);
+    };
+
+    // Discarding keeps the report usable without an AI section and saves nothing.
+    const handleDiscardReview = () => {
+        setReviewDraft(null);
+        setAiInsightsError("AI observations skipped");
+    };
+
     // Generate only when there is no usable saved observation -- i.e. the first time this
     // visit's report is opened anywhere, or the first open after a result was edited. The
     // result is written back to the visit, overwriting any stale record, so the next open
@@ -1450,24 +1488,16 @@ const CommonReportView2 = ({
 
             const insights = (await response.json()) as AiReportInsights;
             if (cancelled) return;
-            setGenerated({ hash: contentHash, insights });
 
-            // Best-effort: the report is already on screen either way, so a failed write
-            // only costs the next device to open this visit one more generation. Logged
-            // rather than swallowed -- a write that always fails presents as the AI
-            // regenerating on every open, with nothing on screen to say why.
-            if (canPersist) {
-                saveAiClinicalObservation(
-                    labId!,
-                    observationVisitId!,
-                    toAiClinicalObservation(insights, contentHash)
-                ).catch((err) => {
-                    console.warn(
-                        `[report] could not save AI observations for visit ${observationVisitId}; they will be regenerated on the next open.`,
-                        err
-                    );
-                });
+            // Interactive opens: hold the draft in the editor so the user can correct it
+            // before anything is shown or saved. The off-screen WhatsApp render has no
+            // one to review it, so it keeps the original auto-save behaviour.
+            if (!pdfExportRef && canPersist) {
+                setReviewDraft({ hash: contentHash, insights, labId: labId!, visitId: observationVisitId! });
+                return;
             }
+            setGenerated({ hash: contentHash, insights });
+            persistInsights(labId, observationVisitId, insights, contentHash);
         })()
             .catch((err) => {
                 if (!cancelled) setAiInsightsError(err instanceof Error ? err.message : "Failed to generate AI insights");
@@ -2904,6 +2934,15 @@ const CommonReportView2 = ({
     // observation is reusable, aiInsights is already populated on this first render and the
     // report paints immediately; the trend card carries its own inline loading state.
     const aiReady = !showAiInsights || aiTestFindings.length === 0 || aiInsights !== null || aiInsightsError !== null;
+    if (!aiReady && reviewDraft) {
+        return (
+            <AiInsightsEditor
+                initial={reviewDraft.insights}
+                onConfirm={handleConfirmReview}
+                onDiscard={handleDiscardReview}
+            />
+        );
+    }
     if (!aiReady) {
         return (
             <div className="flex h-64 items-center justify-center">
