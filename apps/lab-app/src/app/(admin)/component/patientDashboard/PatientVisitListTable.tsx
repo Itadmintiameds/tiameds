@@ -872,6 +872,7 @@ const PatientVisitListTable: React.FC<PatientVisitListTableProps> = ({ onAddPati
       >
         {viewReportDetails && (
           <ReportView
+            allowAiEdit={false}
             viewPatient={{
               visitId: viewReportDetails.visit?.visitId ?? 0,
               patientId: viewReportDetails.id,

@@ -4,6 +4,14 @@ export interface AiReportInsights {
   clinicalInterpretation: string[] | null;
   tips: string[] | null;
   doctorToVisit: string | null;
+  /** The doctor who reviewed and approved these observations (set by the review editor). */
+  approvedBy?: AiApproval | null;
+}
+
+export interface AiApproval {
+  doctorName: string;
+  /** The doctor's post, e.g. Pathologist. Absent on records saved before it was asked for. */
+  designation?: string;
 }
 
 /**

@@ -12,9 +12,11 @@ interface ReportViewProps {
     viewPatient: PatientData | null;
     doctorName?: string;
     hidePrintButton?: boolean;
+    // Only Sample Management may generate/edit AI observations; Patient Management passes false.
+    allowAiEdit?: boolean;
 }
 
-const ReportView = ({ viewPatient, doctorName, hidePrintButton = false }: ReportViewProps) => {
+const ReportView = ({ viewPatient, doctorName, hidePrintButton = false, allowAiEdit = true }: ReportViewProps) => {
     if (!viewPatient) {
         return (
             <div className="flex items-center justify-center h-64">
@@ -31,6 +33,7 @@ const ReportView = ({ viewPatient, doctorName, hidePrintButton = false }: Report
             patientData={viewPatient}
             doctorName={doctorName ?? viewPatient.doctorName}
             hidePrintButton={hidePrintButton}
+            allowAiEdit={allowAiEdit}
         />
     );
 };

@@ -18,7 +18,7 @@ import { saveAiClinicalObservation } from "../../../../../../services/reportServ
 import type { HealthSnapshot, HealthSnapshotTest, HealthSnapshotTestResult } from "@/types/patient/healthSnapshot";
 import type { AiClinicalObservation, AiReportInsights } from "@/types/aiInsights";
 import type { AiHistoryPoint, AiTestFinding } from "@/lib/ai/labReportPrompt";
-import { buildObservationContentHash, toAiClinicalObservation, toAiReportInsights } from "@/lib/ai/aiClinicalObservation";
+import { buildObservationContentHash, isObservationSkipped, toAiClinicalObservation, toAiReportInsights, toSkippedObservation } from "@/lib/ai/aiClinicalObservation";
 import AiInsightsEditor from "./AiInsightsEditor";
 import PrintTypeSelect from "@/components/PrintTypeSelect";
 import { usePrintType } from "@/hooks/usePrintType";
@@ -873,6 +873,10 @@ interface CommonReportView2Props {
     radiologyReports?: RadiologyReport[];
     // Set by the WhatsApp dispatcher (off-screen render) to receive the PDF builder.
     pdfExportRef?: MutableRefObject<ReportPdfExporter | null>;
+    // false = read-only for AI: never generate or open the review editor, and hold back a
+    // finished report until its AI observations have been reviewed and saved elsewhere
+    // (Sample Management). Defaults to true so every other caller behaves as before.
+    allowAiEdit?: boolean;
 }
 
 // An error whose message is meant for the user (as opposed to an unexpected failure).
@@ -904,6 +908,7 @@ const CommonReportView2 = ({
     storedObservation,
     radiologyReports,
     pdfExportRef,
+    allowAiEdit = true,
 }: CommonReportView2Props) => {
     const { currentLab } = useLabs();
     const reportRef = useRef<HTMLDivElement>(null);
@@ -946,6 +951,7 @@ const CommonReportView2 = ({
         labId: number | string;
         visitId: number | string;
     } | null>(null);
+    const [skippedHash, setSkippedHash] = useState<string | null>(null);
     const [aiInsightsLoading, setAiInsightsLoading] = useState(false);
     const [aiInsightsError, setAiInsightsError] = useState<string | null>(null);
     const [healthSnapshotFetched, setHealthSnapshotFetched] = useState(false);
@@ -1418,6 +1424,12 @@ const CommonReportView2 = ({
     const generatedInsights = generated?.hash === contentHash ? generated.insights : null;
     const aiInsights = storedInsights ?? generatedInsights;
 
+    // The reviewer chose "Skip AI" for these exact values (here this session, or saved
+    // earlier on any device): no section, no generation, no editor.
+    const aiSkipped =
+        skippedHash === contentHash ||
+        (showAiInsights && isObservationSkipped(storedObservation, contentHash));
+
     // Best-effort save: the report is already on screen either way, so a failed write only
     // costs the next device to open this visit one more generation. Logged, not swallowed.
     const persistInsights = (
@@ -1442,10 +1454,16 @@ const CommonReportView2 = ({
         setReviewDraft(null);
     };
 
-    // Discarding keeps the report usable without an AI section and saves nothing.
+    // Skipping is remembered against this visit (until a result is edited), so the editor
+    // is not offered again; the report simply has no AI section.
     const handleDiscardReview = () => {
+        if (!reviewDraft) return;
+        const { labId, visitId, hash } = reviewDraft;
+        setSkippedHash(hash);
         setReviewDraft(null);
-        setAiInsightsError("AI observations skipped");
+        saveAiClinicalObservation(labId, visitId, toSkippedObservation(hash)).catch((err) => {
+            console.warn(`[report] could not save the AI skip for visit ${visitId}; the editor will be offered again.`, err);
+        });
     };
 
     // Generate only when there is no usable saved observation -- i.e. the first time this
@@ -1455,6 +1473,10 @@ const CommonReportView2 = ({
     useEffect(() => {
         // Nothing to observe: a part-finished order, or no rows to reason about.
         if (!showAiInsights || aiTestFindings.length === 0) return;
+        // Read-only callers (Patient Management) never generate; reviewing happens elsewhere.
+        if (!allowAiEdit) return;
+        // Reviewer already skipped the AI section for these values.
+        if (aiSkipped) return;
         // Saved text is usable as-is -- rendered synchronously above.
         if (storedInsights) return;
         // Generating reasons over the patient's trend history, which is still in flight.
@@ -1509,7 +1531,7 @@ const CommonReportView2 = ({
         return () => {
             cancelled = true;
         };
-    }, [showAiInsights, storedInsights, healthSnapshotFetched, aiTestFindings, aiHistoryPoints, contentHash, currentLab?.id, observationVisitId, patientData?.patientname, patientData?.dateOfBirth, patientData?.gender]);
+    }, [allowAiEdit, aiSkipped, showAiInsights, storedInsights, healthSnapshotFetched, aiTestFindings, aiHistoryPoints, contentHash, currentLab?.id, observationVisitId, patientData?.patientname, patientData?.dateOfBirth, patientData?.gender]);
 
     const getFindingBadge = (finding: ClinicalFinding) => {
         const directionLabel = finding.direction === "high" ? "HIGH" : "LOW";
@@ -1688,6 +1710,21 @@ const CommonReportView2 = ({
                         <div className="sm:col-span-2">
                             <p className="text-[10px] font-extrabold uppercase" style={{ color: REPORT_COLORS.secondary700 }}>Doctor to Visit</p>
                             <p className="text-[10px] leading-tight" style={{ color: REPORT_COLORS.neutral800 }}>{aiInsights.doctorToVisit}</p>
+                        </div>
+                    )}
+                    {aiInsights.approvedBy && (
+                        // Left blank above the name: the doctor signs the printed copy by hand.
+                        <div className="sm:col-span-2 flex flex-col items-end pt-5">
+                            <div className="border-t px-2 pt-0.5 text-right" style={{ borderColor: REPORT_COLORS.neutral800 }}>
+                                <p className="text-[10px] leading-tight font-semibold" style={{ color: REPORT_COLORS.neutral800 }}>
+                                    {aiInsights.approvedBy.doctorName}
+                                </p>
+                                {aiInsights.approvedBy.designation && (
+                                    <p className="text-[9px] leading-tight" style={{ color: REPORT_COLORS.neutral600 }}>
+                                        {aiInsights.approvedBy.designation}
+                                    </p>
+                                )}
+                            </div>
                         </div>
                     )}
                     <p className="text-[9px] mt-0.5 sm:col-span-2" style={{ color: REPORT_COLORS.secondary800 }}>
@@ -2933,10 +2970,25 @@ const CommonReportView2 = ({
     // snapshot round trip is exactly what made a second open feel slow. When the saved
     // observation is reusable, aiInsights is already populated on this first render and the
     // report paints immediately; the trend card carries its own inline loading state.
-    const aiReady = !showAiInsights || aiTestFindings.length === 0 || aiInsights !== null || aiInsightsError !== null;
+    const aiReady = !showAiInsights || aiSkipped || aiTestFindings.length === 0 || aiInsights !== null || aiInsightsError !== null;
+    // Read-only view of a fully completed order whose AI observations haven't been reviewed
+    // and saved yet: no report until that is done in Sample Management. Partially completed
+    // orders never reach here (showAiInsights is false) and show their finished tests as usual.
+    if (!allowAiEdit && showAiInsights && !aiSkipped && aiTestFindings.length > 0 && aiInsights === null) {
+        return (
+            <div className="flex flex-col items-center justify-center py-20 text-center">
+                <p className="mb-2 text-lg font-semibold text-gray-700">Report not available yet</p>
+                <p className="max-w-md text-sm text-gray-600">
+                    All tests are complete, but the AI clinical observations are still awaiting review.
+                    The report can be viewed here once they have been reviewed by any technician of this Lab.
+                </p>
+            </div>
+        );
+    }
     if (!aiReady && reviewDraft) {
         return (
             <AiInsightsEditor
+                labId={reviewDraft.labId}
                 initial={reviewDraft.insights}
                 onConfirm={handleConfirmReview}
                 onDiscard={handleDiscardReview}
@@ -3439,7 +3491,7 @@ const CommonReportView2 = ({
                         renderAiObservationsCard) flows fields two-up so it stays short.
                         Omitted entirely while any test in the order is still pending --
                         no card, no placeholder, no generation call. */}
-                    {showAiInsights && (
+                    {showAiInsights && !aiSkipped && (
                         <div className="mt-2" data-print-block>
                             {renderAiObservationsCard()}
                         </div>

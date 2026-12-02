@@ -22,6 +22,8 @@ interface CommonReportViewWrapperProps {
     pdfExportRef?: MutableRefObject<ReportPdfExporter | null>;
     // Render just this one report of the visit (the WhatsApp dispatcher sends reports one by one).
     onlyReportId?: number;
+    // false = Patient Management: AI observations are read-only (see CommonReportView2).
+    allowAiEdit?: boolean;
 }
 
 interface ApiReport {
@@ -113,7 +115,7 @@ const lookupPatientId = async (labId: number, visitId: number): Promise<number |
 };
 
 const CommonReportViewWrapper = (props: CommonReportViewWrapperProps) => {
-    const { visitId, patientData, pdfExportRef, onlyReportId, ...restProps } = props;
+    const { visitId, patientData, pdfExportRef, onlyReportId, allowAiEdit, ...restProps } = props;
     const { currentLab } = useLabs();
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string>();
@@ -261,6 +263,7 @@ const CommonReportViewWrapper = (props: CommonReportViewWrapperProps) => {
                 storedObservation={storedObservation}
                 radiologyReports={radiologyReports}
                 pdfExportRef={pdfExportRef}
+                allowAiEdit={allowAiEdit}
             />
         );
     }

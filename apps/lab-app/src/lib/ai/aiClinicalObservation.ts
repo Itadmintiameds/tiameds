@@ -1,4 +1,4 @@
-import type { AiClinicalObservation, AiReportInsights } from "@/types/aiInsights";
+import type { AiApproval, AiClinicalObservation, AiReportInsights } from "@/types/aiInsights";
 import type { AiTestFinding } from "@/lib/ai/labReportPrompt";
 
 // djb2 -- not cryptographic. It only has to change when the values printed on the report
@@ -42,18 +42,65 @@ const toBullets = (text: string | null | undefined): string[] | null => {
   return lines.length > 0 ? lines : null;
 };
 
+// The backend has no columns for the approving doctor or for "skipped", and is not ours to
+// change, so both ride in existing fields:
+//  - approval (doctor name) is a JSON trailer on the last line of `tips`;
+//  - "skipped" is a prefix on `contentHash` (all text fields null), so it still goes stale
+//    -- and the editor returns -- if a result is edited afterwards.
+const APPROVAL_MARKER = "@@ai-approval@@";
+const SKIPPED_PREFIX = "skipped:";
+
+const splitApproval = (tips: string | null | undefined): { text: string | null; approval: AiApproval | null } => {
+  if (typeof tips !== "string") return { text: null, approval: null };
+  const idx = tips.indexOf(APPROVAL_MARKER);
+  if (idx === -1) return { text: tips, approval: null };
+  let approval: AiApproval | null = null;
+  try {
+    const parsed = JSON.parse(tips.slice(idx + APPROVAL_MARKER.length)) as Partial<AiApproval>;
+    if (parsed && typeof parsed.doctorName === "string" && parsed.doctorName.trim()) {
+      approval = { doctorName: parsed.doctorName, designation: parsed.designation?.trim() || undefined };
+    }
+  } catch {
+    // Corrupt trailer: treat as unapproved rather than showing garbage.
+  }
+  return { text: tips.slice(0, idx), approval };
+};
+
 /** UI shape -> the flat, per-visit shape the backend stores. */
 export const toAiClinicalObservation = (
   insights: AiReportInsights,
   contentHash: string
-): AiClinicalObservation => ({
-  provisionalDiagnosis: toStoredText(insights.provisionalDiagnosis),
-  clinicalInterpretation: toStoredText(insights.clinicalInterpretation),
-  doctorToVisit: insights.doctorToVisit?.trim() || null,
-  patientInterpretation: toStoredText(insights.patientInterpretation),
-  tips: toStoredText(insights.tips),
-  contentHash,
+): AiClinicalObservation => {
+  const tips = toStoredText(insights.tips);
+  const approval = insights.approvedBy;
+  const trailer = approval?.doctorName.trim()
+    ? `${APPROVAL_MARKER}${JSON.stringify({ doctorName: approval.doctorName.trim(), designation: approval.designation?.trim() || undefined })}`
+    : null;
+  return {
+    provisionalDiagnosis: toStoredText(insights.provisionalDiagnosis),
+    clinicalInterpretation: toStoredText(insights.clinicalInterpretation),
+    doctorToVisit: insights.doctorToVisit?.trim() || null,
+    patientInterpretation: toStoredText(insights.patientInterpretation),
+    tips: trailer ? [tips, trailer].filter(Boolean).join("\n") : tips,
+    contentHash,
+  };
+};
+
+/** Record that the AI section was deliberately skipped for the values behind `contentHash`. */
+export const toSkippedObservation = (contentHash: string): AiClinicalObservation => ({
+  provisionalDiagnosis: null,
+  clinicalInterpretation: null,
+  doctorToVisit: null,
+  patientInterpretation: null,
+  tips: null,
+  contentHash: `${SKIPPED_PREFIX}${contentHash}`,
 });
+
+/** True when the saved record is a skip made against exactly these report values. */
+export const isObservationSkipped = (
+  observation: AiClinicalObservation | null | undefined,
+  contentHash: string
+): boolean => observation?.contentHash === `${SKIPPED_PREFIX}${contentHash}`;
 
 /**
  * Stored shape -> UI shape. Returns null when there is effectively nothing stored, so a
@@ -64,17 +111,23 @@ export const toAiReportInsights = (
   observation: AiClinicalObservation | null | undefined
 ): AiReportInsights | null => {
   if (!observation) return null;
+  const { text: tipsText, approval } = splitApproval(observation.tips);
 
   const insights: AiReportInsights = {
     provisionalDiagnosis: toBullets(observation.provisionalDiagnosis),
     patientInterpretation: toBullets(observation.patientInterpretation),
     clinicalInterpretation: toBullets(observation.clinicalInterpretation),
-    tips: toBullets(observation.tips),
+    tips: toBullets(tipsText),
     doctorToVisit: observation.doctorToVisit?.trim() || null,
+    approvedBy: approval,
   };
 
-  const hasContent = Object.values(insights).some((value) =>
-    Array.isArray(value) ? value.length > 0 : Boolean(value)
-  );
+  const hasContent = [
+    insights.provisionalDiagnosis,
+    insights.patientInterpretation,
+    insights.clinicalInterpretation,
+    insights.tips,
+    insights.doctorToVisit,
+  ].some((value) => (Array.isArray(value) ? value.length > 0 : Boolean(value)));
   return hasContent ? insights : null;
 };
