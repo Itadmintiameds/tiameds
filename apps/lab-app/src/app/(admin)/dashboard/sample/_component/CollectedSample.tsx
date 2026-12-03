@@ -7,7 +7,16 @@ import {
   ChevronDown,
   ChevronUp,
   Edit,
+  Printer,
+  Download,
 } from "lucide-react";
+import {
+  downloadSampleLabels,
+  labelsForVisit,
+  matchesSampleCode,
+  parseSampleBarcode,
+  printSampleLabels,
+} from '@/utils/sampleBarcode';
 import NewCommonTable from "../../newcommoncomponent/NewCommonTable";
 import { getHealthPackageById } from '@/../services/packageServices';
 import { useLabs } from '@/context/LabContext';
@@ -188,11 +197,17 @@ const CollectedSample = ({ onDataUpdate, onDateFilterChange, refreshTrigger,
     // Apply search filter
     if (searchTerm.trim()) {
       const searchLower = searchTerm.toLowerCase();
-      filtered = patientList.filter(patient => 
-        patient.visitCode?.toLowerCase().includes(searchLower) ||
-        patient.patientname?.toLowerCase().includes(searchLower) ||
-        patient.visitId.toString().includes(searchTerm)
-      );
+      // A scanned tube barcode looks like "1042-BLOOD": match that visit (and that sample).
+      const scanned = searchTerm.includes('-') ? parseSampleBarcode(searchTerm) : null;
+      filtered = scanned
+        ? patientList.filter(patient =>
+            patient.visitId === scanned.visitId &&
+            (!scanned.sampleCode || matchesSampleCode(patient.sampleNames, scanned.sampleCode)))
+        : patientList.filter(patient =>
+            patient.visitCode?.toLowerCase().includes(searchLower) ||
+            patient.patientname?.toLowerCase().includes(searchLower) ||
+            patient.visitId.toString().includes(searchTerm)
+          );
     }
 
     // Apply sorting
@@ -242,6 +257,34 @@ const CollectedSample = ({ onDataUpdate, onDateFilterChange, refreshTrigger,
     setSelectedVisitId(visitId);
     setSelectedSampleNames(sampleNames);
     setShowEditModal(true);
+  };
+
+  // One label (and one distinct barcode) per collected sample of the visit.
+  const labelsFor = (row: CollectedPatient) =>
+    labelsForVisit(
+      {
+        visitId: row.visitId,
+        patientName: row.patientname,
+        visitCode: row.visitCode,
+        visitDate: row.visitDate ? String(row.visitDate).slice(0, 10) : undefined,
+      },
+      row.sampleNames,
+    );
+
+  const handlePrintBarcode = (row: CollectedPatient) => {
+    try {
+      printSampleLabels(labelsFor(row));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not print the barcodes.');
+    }
+  };
+
+  const handleDownloadBarcode = (row: CollectedPatient) => {
+    try {
+      downloadSampleLabels(labelsFor(row));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not create the barcodes.');
+    }
   };
 
   // Effects
@@ -455,10 +498,32 @@ const CollectedSample = ({ onDataUpdate, onDateFilterChange, refreshTrigger,
       },
     },
     {
+      header: "Barcode",
+      accessor: "barcode",
+      render: (row: CollectedPatient) => (
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => handlePrintBarcode(row)}
+            className="rounded p-1.5 text-pneutral-700 transition-colors hover:bg-pneutral-100"
+            title="Print sample barcodes"
+          >
+            <Printer size={16} />
+          </button>
+          <button
+            onClick={() => handleDownloadBarcode(row)}
+            className="rounded p-1.5 text-pneutral-700 transition-colors hover:bg-pneutral-100"
+            title="Download sample barcodes"
+          >
+            <Download size={16} />
+          </button>
+        </div>
+      ),
+    },
+    {
       header: "Actions",
       accessor: "actions",
       render: (row: CollectedPatient) => (
-        <button 
+        <button
           onClick={() => handleEditSample(row.visitId, row.sampleNames)}
           className="flex items-center gap-1 rounded-lg border border-success-900 px-4 py-1 text-label-l2 font-medium text-success-900"
         >
