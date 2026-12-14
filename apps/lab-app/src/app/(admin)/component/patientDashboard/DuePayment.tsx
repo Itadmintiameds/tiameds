@@ -16,6 +16,7 @@ import { FiCheck, FiX, FiInfo } from 'react-icons/fi';
 import { makePartialPayment } from '@/../services/patientServices';
 import { useLabs } from '@/context/LabContext';
 import Decimal from 'decimal.js';
+import { requestWhatsAppBill, requestWhatsAppReport } from '@/lib/whatsapp/whatsappReportBus';
 
 
 
@@ -206,6 +207,15 @@ const DuePayment: React.FC<DuePaymentProps> = ({ patient, onClose, onPaymentSucc
       );
 
       setPaymentSuccess(true);
+
+      // Payment taken after reports were already generated: once the bill is fully settled, send all
+      // reports not yet sent (one PDF each) and the bill on WhatsApp, in one request. The dispatcher
+      // re-checks the bill itself, so a partial payment is a no-op, and it remembers what was already
+      // delivered, so nothing goes out twice.
+      if (payload.paymentStatus === PaymentStatus.PAID) {
+        requestWhatsAppReport(patient?.visit?.visitId, 'payment-completed');
+        requestWhatsAppBill(patient?.visit?.visitId, 'payment-completed');
+      }
 
       if (onPaymentSuccess) {
         onPaymentSuccess({

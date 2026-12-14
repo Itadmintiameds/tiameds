@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import type { MutableRefObject } from "react";
+import type { ReportPdfExporter } from "@/lib/whatsapp/whatsappReportBus";
 import { useLabs } from "@/context/LabContext";
 import { getAiClinicalObservation, getReportData } from "../../../../../../services/reportServices";
 import { getPatientByVisitIdAndVisitDetails } from "../../../../../../services/patientServices";
+import { listRadiologyReportsForVisit, type RadiologyReport } from "../../../../../../services/radiologyServices";
 import { PatientData } from "@/types/sample/sample";
 import type { AiClinicalObservation } from "@/types/aiInsights";
 import CommonReportView from "./CommonReportView";
@@ -14,6 +17,11 @@ interface CommonReportViewWrapperProps {
     patientData: PatientData;
     doctorName?: string;
     hidePrintButton?: boolean;
+    // Lets the WhatsApp dispatcher pull the report PDF out of an off-screen render (new-format
+    // reports only -- see CommonReportView2).
+    pdfExportRef?: MutableRefObject<ReportPdfExporter | null>;
+    // Render just this one report of the visit (the WhatsApp dispatcher sends reports one by one).
+    onlyReportId?: number;
 }
 
 interface ApiReport {
@@ -105,13 +113,14 @@ const lookupPatientId = async (labId: number, visitId: number): Promise<number |
 };
 
 const CommonReportViewWrapper = (props: CommonReportViewWrapperProps) => {
-    const { visitId, patientData, ...restProps } = props;
+    const { visitId, patientData, pdfExportRef, onlyReportId, ...restProps } = props;
     const { currentLab } = useLabs();
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string>();
     const [reports, setReports] = useState<ConsolidatedReport[] | null>(null);
     const [resolvedPatientId, setResolvedPatientId] = useState<number>();
     const [storedObservation, setStoredObservation] = useState<AiClinicalObservation | null>();
+    const [radiologyReports, setRadiologyReports] = useState<RadiologyReport[]>([]);
 
     const callerPatientId = toPatientId(patientData?.patientId);
 
@@ -141,11 +150,16 @@ const CommonReportViewWrapper = (props: CommonReportViewWrapperProps) => {
                 ? getAiClinicalObservation(currentLab.id, visitId)
                 : Promise.resolve(null);
 
-            const [reportResult, patientResult, observationResult] = await Promise.allSettled([
+            // Signing doctors and saved findings of imaging tests; a failure just leaves the lab report as saved
+            const radiologyLookup = listRadiologyReportsForVisit(currentLab.id, visitId).catch(() => [] as RadiologyReport[]);
+
+            const [reportResult, patientResult, observationResult, radiologyResult] = await Promise.allSettled([
                 getReportData(currentLab.id.toString(), visitId.toString()),
                 patientLookup,
                 observationLookup,
+                radiologyLookup,
             ]);
+            setRadiologyReports(radiologyResult.status === "fulfilled" ? radiologyResult.value : []);
 
             // A failed lookup only costs the Health Snapshot, so it must never take the
             // report down with it -- the results are settled independently for that reason.
@@ -237,12 +251,16 @@ const CommonReportViewWrapper = (props: CommonReportViewWrapperProps) => {
     })();
 
     if (isNewFormat && Array.isArray(reports)) {
+        const visibleReports =
+            onlyReportId === undefined ? reports : reports.filter((report) => Number(report.reportId) === onlyReportId);
         return (
             <CommonReportView2
                 {...restProps}
                 patientData={effectivePatientData}
-                reportsData={reports}
+                reportsData={visibleReports}
                 storedObservation={storedObservation}
+                radiologyReports={radiologyReports}
+                pdfExportRef={pdfExportRef}
             />
         );
     }

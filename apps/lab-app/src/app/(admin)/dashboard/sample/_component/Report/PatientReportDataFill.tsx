@@ -10,13 +10,21 @@ import { TestList, TestReferancePoint } from '@/types/test/testlist';
 import { getTestReferanceRangeByTestName } from '@/../services/testService';
 import { createReportWithTestResult } from '@/../services/reportServices';
 import { calculateAgeObject } from '@/utils/ageUtils';
+import {
+  isRadiologyTest as isRadiologyTestName,
+  createRadiologyReportPoint,
+  hasDetailedReportPoint,
+} from '@/utils/radiology';
 import { hasValidDropdown, parseDropdownField, DropdownItem } from '@/utils/dropdownParser';
 import AutoCalculation from './AutoCalculation';
 import DetailedReportEditor from './DetailedReportEditor';
+import RadiologyReportPanel, { useRadiologyReport } from './RadiologyReportPanel';
 // import { TbSquareRoundedCheck, TbX } from "react-icons/tb";
 import NewModal from "../../../newcommoncomponent/NewModal";
 import { FaChevronDown } from "react-icons/fa";
 import { createPortal } from "react-dom";
+import { getPointLabel } from "@/utils/referencePointLabel";
+import { requestWhatsAppReport } from "@/lib/whatsapp/whatsappReportBus";
 
 // Interfaces
 export interface Patient {
@@ -434,9 +442,18 @@ const PatientReportDataFill: React.FC<PatientReportDataFillProps> = ({
       const response = await getTestReferanceRangeByTestName(currentLab.id.toString(), selectedTest.name);
 
       if (response) {
-        const responseArray = Array.isArray(response) ? response : [response];
-        
+        const responseArray = (Array.isArray(response) ? response : [response]).filter(Boolean);
+        const category = selectedTest.category || responseArray.find(point => point.category)?.category || '';
+
         const filteredData = filterReferenceData({ [selectedTest.name]: responseArray });
+        // Radiology test without a configured report template: give it an empty one so the
+        // report editor and the USG format library are available.
+        if (isRadiologyTestName(selectedTest.name, category) && !hasDetailedReportPoint(filteredData[selectedTest.name] || [])) {
+          filteredData[selectedTest.name] = [
+            ...(filteredData[selectedTest.name] || []),
+            createRadiologyReportPoint(selectedTest.name, category),
+          ];
+        }
         setReferencePoints(filteredData);
 
         const testInputs: Record<string | number, string> = {};
@@ -452,6 +469,11 @@ const PatientReportDataFill: React.FC<PatientReportDataFillProps> = ({
         }));
       }
     } catch (error) {
+      if (isRadiologyTestName(selectedTest.name, selectedTest.category)) {
+        // No reference rows for this imaging test: still allow writing the report from a format
+        setReferencePoints({ [selectedTest.name]: [createRadiologyReportPoint(selectedTest.name, selectedTest.category)] });
+        return;
+      }
       let errorMessage = 'Failed to fetch test reference data';
       if (error instanceof Error) {
         errorMessage = error.message;
@@ -558,12 +580,34 @@ const PatientReportDataFill: React.FC<PatientReportDataFillProps> = ({
     }
   };
 
+  // Visit tests opened from the collection table carry no category, so fall back to the
+  // category stored on the test's reference points.
+  const resolveCategory = (test: TestList) =>
+    test.category || referencePoints[test.name]?.find(point => point.category)?.category || '';
+  // Imaging tests are reported only through their written report (format / uploaded document),
+  // so their parameters (result, unit, reference range, status) are neither shown nor saved.
+  const isRadiologyTest = (test: TestList) => isRadiologyTestName(test.name, resolveCategory(test));
+
+  // Imaging tests are also saved to the radiology report API (signing doctors, impression, history)
+  const isRadiologyReport =
+    !!selectedTest &&
+    isRadiologyTestName(selectedTest.name, resolveCategory(selectedTest)) &&
+    (referencePoints[selectedTest.name] || []).some(point => point.testDescription === 'DETAILED REPORT');
+  const radiology = useRadiologyReport({
+    labId: currentLab?.id,
+    visitId: selectedPatient.visitId,
+    testId: selectedTest?.id,
+    enabled: isRadiologyReport,
+  });
+  const getRadiologyReportJson = () =>
+    (referencePoints[selectedTest.name] || []).find(point => point.testDescription === 'DETAILED REPORT')?.reportJson;
+
   const validateForm = () => {
     const errors: Record<string, boolean> = {};
     let isValid = true;
 
     allTests.forEach(test => {
-        if (test.category === 'RADIOLOGY') {
+        if (isRadiologyTest(test)) {
             return;
         }
 
@@ -597,19 +641,27 @@ const PatientReportDataFill: React.FC<PatientReportDataFillProps> = ({
       return;
     }
 
+    if (isRadiologyReport) {
+      const radiologyError = radiology.validate(getRadiologyReportJson());
+      if (radiologyError) {
+        toast.error(radiologyError);
+        return;
+      }
+    }
+
     setIsSubmitting(true);
 
     try {
       const generatedReportData: ReportData[] = [];
 
       allTests.forEach((test) => {
-        if (test.category === 'RADIOLOGY') {
+        if (isRadiologyTest(test)) {
           const formattedTestName = test.name
             .split(' ')
             .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
             .join(' ');
 
-          const formattedCategory = test.category
+          const formattedCategory = resolveCategory(test)
             .split(' ')
             .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
             .join(' ');
@@ -643,7 +695,7 @@ const PatientReportDataFill: React.FC<PatientReportDataFillProps> = ({
               .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
               .join(' ');
 
-            const formattedCategory = test.category
+            const formattedCategory = resolveCategory(test)
               .split(' ')
               .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
               .join(' ');
@@ -723,7 +775,7 @@ else if (hasApiDropdown || ["DROPDOWN", "DROPDOWN-POSITIVE/NEGATIVE", "DROPDOWN-
               testName: formattedTestName,
               testCategory: formattedCategory,
               patientName: selectedPatient.patientname,
-              referenceDescription: point.testDescription || "No reference description available",
+              referenceDescription: getPointLabel(point) || "No reference description available",
               referenceRange: referenceRange,
               enteredValue: finalValue,
               referenceAgeRange: `${point.ageMin ?? "N/A"} ${point.minAgeUnit ?? "YEARS"} - ${point.ageMax ?? "N/A"} ${point.maxAgeUnit ?? "YEARS"}`,
@@ -747,7 +799,16 @@ else if (hasApiDropdown || ["DROPDOWN", "DROPDOWN-POSITIVE/NEGATIVE", "DROPDOWN-
       const response = await createReportWithTestResult(currentLab?.id.toString() || '', completePayload);
 
       if (response !== undefined && response !== null) {
+        if (isRadiologyReport) {
+          try {
+            await radiology.save(getRadiologyReportJson());
+          } catch (radiologyError) {
+            toast.error(radiologyError instanceof Error ? radiologyError.message : 'Failed to save the radiology report');
+          }
+        }
         toast.success('Report submitted successfully!');
+        // Sends the report on WhatsApp if the visit's bill is fully paid (checked by the dispatcher)
+        requestWhatsAppReport(selectedPatient.visitId, 'report-saved');
         setUpdateCollectionTable(prev => !prev);
         setShowModal(false);
       } else {
@@ -898,12 +959,12 @@ else if (hasApiDropdown || ["DROPDOWN", "DROPDOWN-POSITIVE/NEGATIVE", "DROPDOWN-
           {/* Test Header Card */}
           <div className="rounded-xl border border-pneutral-200 bg-white px-4 py-3">
             <h3 className="text-label-l4 font-medium text-pneutral-900">
-              {selectedTest?.name} — {selectedTest?.category || 'Test'}
+              {selectedTest?.name} — {resolveCategory(selectedTest) || 'Test'}
             </h3>
           </div>
 
           {/* Test Table Card */}
-          {hasNonDetailedReportParams && (
+          {hasNonDetailedReportParams && !isRadiologyReport && (
           <div className="overflow-hidden rounded-xl border border-pneutral-200 bg-white">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[750px]">
@@ -1010,7 +1071,7 @@ else if (hasApiDropdown || ["DROPDOWN", "DROPDOWN-POSITIVE/NEGATIVE", "DROPDOWN-
                         className={`border-b border-pneutral-200 last:border-0 ${getRowBackground(status)}`}
                       >
                         <td className="px-4 py-3 text-p3 text-pneutral-900">
-                          {point.testDescription || `Parameter ${index + 1}`}
+                          {getPointLabel(point) || `Parameter ${index + 1}`}
                           {isAutoCalculated && (
                             <span className="ml-2 text-xs text-blue-500 bg-blue-50 px-2 py-0.5 rounded-full">
                               Auto-calc
@@ -1132,10 +1193,12 @@ else if (hasApiDropdown || ["DROPDOWN", "DROPDOWN-POSITIVE/NEGATIVE", "DROPDOWN-
           )}
 
           {/* Detailed Report Editor (table-based report sections, e.g. Complete Urine Analysis) */}
+          {isRadiologyReport && detailedReportPoint && <RadiologyReportPanel state={radiology} />}
           {detailedReportPoint && (
             <div className="rounded-xl border border-pneutral-200 bg-white p-4">
               <DetailedReportEditor
                 point={detailedReportPoint}
+                showFormatLibrary={isRadiologyReport}
                 onReportJsonChange={(reportJson) => {
                   setReferencePoints(prev => ({
                     ...prev,

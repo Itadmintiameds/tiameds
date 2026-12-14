@@ -34,10 +34,10 @@ enum BillStatus {
   CANCELLED = 'CANCELLED',
 }
 
-const BILL_STATUS_LABELS: Record<BillStatus, string> = {
+const BILL_STATUS_LABELS: Partial<Record<BillStatus, string>> = {
   [BillStatus.PAID]: 'Paid',
   [BillStatus.DUE]: 'Due',
-  [BillStatus.PARTIALLY_PAID]: 'Partially Paid',
+  // [BillStatus.PARTIALLY_PAID]: 'Partially Paid',
   [BillStatus.CANCELLED]: 'Cancelled',
 };
 
@@ -86,7 +86,7 @@ const PatientVisitListTable: React.FC<PatientVisitListTableProps> = ({ onAddPati
   const isAdmin = roles.includes('ADMIN');
   const isSuperAdmin = roles.includes('SUPERADMIN');
   const isDeskRole = roles.includes('DESKROLE');
-  const canAccessCancelledFilter = isAdmin || isSuperAdmin;
+  const canAccessCancelledFilter = isAdmin || isSuperAdmin || isDeskRole;
 
   const [patientList, setPatientList] = useState<Patient[]>([]);
   const [currentPage, setCurrentPage] = useState<number>(0); // 0-based, matches backend
@@ -159,12 +159,14 @@ const PatientVisitListTable: React.FC<PatientVisitListTableProps> = ({ onAddPati
         page,
         PAGE_SIZE,
         searchTerm,
-        statusFilter
+        // Backend stores cancelled visits as "CANCELLED" and matches status exactly
+        statusFilter === VisitStatus.CANCELLED ? 'CANCELLED' : statusFilter
       );
 
       setPatientList(response.data);
       setTotalPages(response.totalPages);
       setTotalElements(response.totalElements);
+      return response.data as Patient[];
     } catch (error: unknown) {
       toast.error((error as Error).message || 'An error occurred while fetching visits', {
         autoClose: 2000,
@@ -196,11 +198,6 @@ const PatientVisitListTable: React.FC<PatientVisitListTableProps> = ({ onAddPati
     let isValid = true;
 
     if (!visit?.visit) return false;
-
-    // Hide cancelled data for deskrole users
-    if (isDeskRole && visit?.visit?.visitStatus?.toUpperCase() === 'CANCELLED') {
-      return false;
-    }
 
     if (billStatusFilter && getBillStatus(visit) !== billStatusFilter) {
       isValid = false;
@@ -250,8 +247,12 @@ const PatientVisitListTable: React.FC<PatientVisitListTableProps> = ({ onAddPati
     setViewReportModal(true);
   };
 
-  const handleEditpatientDetails = (visit: Patient) => () => {
-    setEditPatientDetails(visit);
+  // The list may be stale (e.g. an admin approved an edit request after it was loaded), so reload the
+  // visit before opening the editor and fall back to the row we already have if that fails.
+  const handleEditpatientDetails = (visit: Patient) => async () => {
+    const fresh = await fetchVisits(currentPage);
+    const latest = fresh?.find((p) => p?.visit?.visitId === visit?.visit?.visitId);
+    setEditPatientDetails(latest ?? visit);
     setEditPatientDetailsModal(true);
   };
 
@@ -430,8 +431,27 @@ const PatientVisitListTable: React.FC<PatientVisitListTableProps> = ({ onAddPati
           );
         }
 
-        const totalTests = row.visit.testResult.length;
-        const completedTests = row.visit.testResult.filter(tr => tr.reportStatus === 'Completed').length;
+        // When a test is removed via Edit, the backend keeps its testResult row (soft-cancelled, and
+        // the response doesn't expose that status). Count only results for tests still on the visit.
+        // testIds holds individual tests only, so this is reliable just when no packages are involved;
+        // with packages we can't map package tests here, so keep the unfiltered list.
+        const activeTestIds = row.visit.testIds ?? [];
+        const hasPackages = (row.visit.packageIds?.length ?? 0) > 0;
+        const countedResults =
+          !hasPackages && activeTestIds.length > 0
+            ? row.visit.testResult.filter(tr => activeTestIds.includes(tr.testId))
+            : row.visit.testResult;
+
+        const totalTests = countedResults.length;
+        const completedTests = countedResults.filter(tr => tr.reportStatus === 'Completed').length;
+
+        if (totalTests === 0) {
+          return (
+            <span className="inline-flex items-center rounded-full bg-pneutral-100 px-3 py-1 text-p2 font-medium text-pneutral-700">
+              No Results
+            </span>
+          );
+        }
 
         if (completedTests === totalTests) {
           // If there's only 1 test and it's completed, show "Completed"
@@ -670,7 +690,7 @@ const PatientVisitListTable: React.FC<PatientVisitListTableProps> = ({ onAddPati
                 >
                   <option value="">All Bill</option>
                   {Object.values(BillStatus).map((bs) => (
-                    (bs === BillStatus.CANCELLED && !canAccessCancelledFilter) ? null : (
+                    (!BILL_STATUS_LABELS[bs] || (bs === BillStatus.CANCELLED && !canAccessCancelledFilter)) ? null : (
                       <option key={bs} value={bs}>{BILL_STATUS_LABELS[bs]}</option>
                     )
                   ))}
@@ -823,6 +843,8 @@ const PatientVisitListTable: React.FC<PatientVisitListTableProps> = ({ onAddPati
         onClose={() => setViewPatientModal(false)}
         title="Invoice Details"
         modalClassName="max-w-4xl"
+        modalStyle={{ width: 'min(95vw, 56rem)', maxWidth: '100%', boxSizing: 'border-box' }}
+        bodyClassName="overflow-x-hidden"
       >
         {patientDetails && <PatientDetailsViewComponent patient={patientDetails} />}
       </NewModal>

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, MutableRefObject } from "react";
+import type { ReportPdfExporter } from "@/lib/whatsapp/whatsappReportBus";
+import { canvasToCompactJpeg, WHATSAPP_CAPTURE_SCALE } from "@/lib/whatsapp/compactPdfImage";
 //import Image from "next/image";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
@@ -9,12 +11,17 @@ import { useLabs } from "@/context/LabContext";
 import { formatAgeForDisplay } from "@/utils/ageUtils";
 import type { PatientData } from "@/types/sample/sample";
 import { formatMedicalReportToHTML } from "@/utils/reportFormatter";
+import { isRadiologyTest } from "@/utils/radiology";
+import type { RadiologyReport } from "../../../../../../services/radiologyServices";
 import { getPatientHealthSnapshot } from "../../../../../../services/patientServices";
 import { saveAiClinicalObservation } from "../../../../../../services/reportServices";
 import type { HealthSnapshot, HealthSnapshotTest, HealthSnapshotTestResult } from "@/types/patient/healthSnapshot";
 import type { AiClinicalObservation, AiReportInsights } from "@/types/aiInsights";
 import type { AiHistoryPoint, AiTestFinding } from "@/lib/ai/labReportPrompt";
 import { buildObservationContentHash, toAiClinicalObservation, toAiReportInsights } from "@/lib/ai/aiClinicalObservation";
+import PrintTypeSelect from "@/components/PrintTypeSelect";
+import { usePrintType } from "@/hooks/usePrintType";
+import { A4_WIDTH_MM, LETTERHEAD_MARGINS, LETTERHEAD_PRINT_FRAME_MM, PRINT_TYPE_OPTIONS } from "@/utils/printType";
 
 type Html2CanvasBaseOptions = NonNullable<Parameters<typeof html2canvas>[1]>;
 type Html2CanvasEnhancedOptions = Html2CanvasBaseOptions & {
@@ -57,6 +64,8 @@ const REPORT_COLORS = {
 // const BLOCK_GAP_MM = 2;
 
 
+// Plain-paper geometry. Letterhead printing swaps these for LETTERHEAD_PRINT_FRAME_MM (see
+// printGeometry in the component).
 const PAGE_WIDTH_MM = 190;
 const PAGE_HEIGHT_MM = 297;
 const MARGIN_X_MM = 10;
@@ -68,7 +77,6 @@ const BOTTOM_MARGIN_MM = 8;
 // Extra buffer to avoid edge clipping when html2canvas output is placed into jsPDF.
 const CONTENT_SAFETY_MM = 1;
 const BLOCK_GAP_MM = 2;
-const USABLE_HEIGHT_MM = PAGE_HEIGHT_MM - TOP_MARGIN_MM - BOTTOM_MARGIN_MM;
 
 const normalizeFieldKey = (value?: string) =>
     (value || "")
@@ -110,11 +118,50 @@ const doesRowMatchFieldType = (
     return targets.some((value) => fieldTypes.has(value));
 };
 
-const isExcludedQualitativeRow = (row?: { referenceDescription?: string; testParameter?: string }) =>
+type QualitativeRowLike = {
+    referenceDescription?: string;
+    testParameter?: string;
+    enteredValue?: string;
+    normalRange?: string;
+    unit?: string;
+};
+
+// Values a dropdown field can produce; these stay in the Result column.
+const DROPDOWN_VALUES = new Set(
+    [
+        "POSITIVE", "NEGATIVE", "PRESENT", "ABSENT", "REACTIVE", "NON-REACTIVE", "NONREACTIVE",
+        "COMPATIBLE", "INCOMPATIBLE", "YES", "NO", "N/A",
+        "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-",
+    ]
+);
+
+const isBlankOrNA = (value?: string) => {
+    const v = (value || "").toString().trim().toUpperCase();
+    return v === "" || v === "N/A" || v === "-" || v === "—";
+};
+
+// Rows are labelled with the parameter-master name, so the field type (DESCRIPTION, DROPDOWN...)
+// is no longer visible on the row. A numeric result always has a range or unit, so a
+// non-numeric value with neither (and that isn't a known dropdown value) is free text. It is
+// laid out full width like a description row; multi-line values always are.
+const isLongTextRow = (row?: QualitativeRowLike) => {
+    const value = (row?.enteredValue || "").toString().trim();
+    if (!value) return false;
+    if (value.includes("\n")) return true;
+    if (!isBlankOrNA(row?.normalRange) || !isBlankOrNA(row?.unit)) return false;
+    if (!Number.isNaN(Number(value))) return false;
+    return !DROPDOWN_VALUES.has(value.toUpperCase());
+};
+
+// Row whose own label is a field-type token (no real parameter name).
+const isFieldTypeTokenRow = (row?: QualitativeRowLike) =>
     doesRowMatchFieldType(row, EXCLUDED_FIELD_TYPES);
 
-const shouldShowQualitativeDescriptionRow = (row?: { referenceDescription?: string; testParameter?: string }) =>
-    doesRowMatchFieldType(row, QUALITATIVE_DESCRIPTION_FIELD_TYPES);
+const isExcludedQualitativeRow = (row?: QualitativeRowLike) =>
+    isFieldTypeTokenRow(row) || isLongTextRow(row);
+
+const shouldShowQualitativeDescriptionRow = (row?: QualitativeRowLike) =>
+    doesRowMatchFieldType(row, QUALITATIVE_DESCRIPTION_FIELD_TYPES) || isLongTextRow(row);
 
 // Human-readable name for a qualitative row. When the row's own label is just a field-type
 // token (e.g. "DROPDOWN-POSITIVE/NEGATIVE") there is no real parameter name, so fall back to
@@ -126,7 +173,7 @@ const getQualitativeDisplayName = (
 ) => {
     const candidate = row.testParameter || row.referenceDescription || "";
     if (!candidate) return fallbackTestName || "Test";
-    return doesRowMatchFieldType(row, EXCLUDED_FIELD_TYPES)
+    return isFieldTypeTokenRow(row)
         ? (fallbackTestName || candidate)
         : candidate;
 };
@@ -736,6 +783,27 @@ const buildDetailedReportHTML = (reportJson?: string | null) => {
     }
 };
 
+const escapeRadiologyText = (value: string) =>
+    value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>');
+
+const radiologyField = (label: string, value?: string | null) =>
+    value && value.trim()
+        ? `<p style="margin: 2px 0; font-size: 10px; line-height: 1.35; color: #000000;"><strong style="color: #000000; font-weight: 700;">${label}:</strong> ${escapeRadiologyText(value.trim())}</p>`
+        : '';
+
+// What was saved for the radiology report: clinical history / technique / comparison, the findings
+// written in the editor.
+const buildRadiologyReportHTML = (report: RadiologyReport) => {
+    const findings = report.findingsJson as DetailedReport | undefined;
+    const sections = Array.isArray(findings?.sections) ? findings.sections : [];
+    const findingsHtml = sections.length > 0 ? buildDetailedReportHTML(JSON.stringify(findings)) : '';
+    return `<div style="color: #000000; font-size: 10px;">${[
+        radiologyField('Clinical History', report.clinicalHistory),
+        radiologyField('Technique', report.technique),
+        radiologyField('Comparison', report.comparison),
+    ].join('')}${findingsHtml}</div>`;
+};
+
 // A `data-print-table` block is only safe to paginate row-by-row when it is literally a
 // single <table> -- the merged multi-test results table, whose several <tbody> groups the
 // row-chunker walks together into one rebuilt table. Detailed-report and qualitative
@@ -800,7 +868,14 @@ interface CommonReportView2Props {
     // nothing to look up (no lab/visit, or an order that isn't finished); `null` means it
     // looked and there was no record.
     storedObservation?: AiClinicalObservation | null;
+    // Radiology reports saved for this visit (signing doctors, findings, impression)
+    radiologyReports?: RadiologyReport[];
+    // Set by the WhatsApp dispatcher (off-screen render) to receive the PDF builder.
+    pdfExportRef?: MutableRefObject<ReportPdfExporter | null>;
 }
+
+// An error whose message is meant for the user (as opposed to an unexpected failure).
+class PdfUserError extends Error {}
 
 // AI Clinical Observations are only worth generating on a finished order: a partially
 // completed visit would burn an OpenAI call on data that is about to change, and the
@@ -826,10 +901,34 @@ const CommonReportView2 = ({
     hidePrintButton = false,
     reportsData,
     storedObservation,
+    radiologyReports,
+    pdfExportRef,
 }: CommonReportView2Props) => {
     const { currentLab } = useLabs();
     const reportRef = useRef<HTMLDivElement>(null);
+    // true only while the WhatsApp dispatcher builds its copy of the PDF
+    const compactPdfRef = useRef(false);
     const [printing, setPrinting] = useState(false);
+    const { printType, setPrintType, isLetterhead, showLabHeader } = usePrintType();
+    // How printReports() lays the report out and where it places it on the A4 sheet. Plain
+    // paper keeps the report's own margins. Letterhead lays the report out narrower (so text
+    // prints at the same size as on plain paper) and lands it in exactly the box a printed
+    // invoice occupies, clear of the stock's pre-printed header and footer bands.
+    const printGeometry = isLetterhead
+        ? {
+              layoutWidthMm: LETTERHEAD_PRINT_FRAME_MM.layoutWidthMm,
+              marginXMm: LETTERHEAD_PRINT_FRAME_MM.leftMm,
+              pageWidthMm: LETTERHEAD_PRINT_FRAME_MM.widthMm,
+              topMarginMm: LETTERHEAD_PRINT_FRAME_MM.topMm,
+              bottomMarginMm: LETTERHEAD_PRINT_FRAME_MM.bottomMm,
+          }
+        : {
+              layoutWidthMm: A4_WIDTH_MM,
+              marginXMm: MARGIN_X_MM,
+              pageWidthMm: PAGE_WIDTH_MM,
+              topMarginMm: TOP_MARGIN_MM,
+              bottomMarginMm: BOTTOM_MARGIN_MM,
+          };
     const [selectedReports, setSelectedReports] = useState<Record<number, boolean>>({});
     const [healthSnapshot, setHealthSnapshot] = useState<HealthSnapshot | null>(null);
     const [healthSnapshotLoading, setHealthSnapshotLoading] = useState(false);
@@ -844,7 +943,14 @@ const CommonReportView2 = ({
     const [healthSnapshotFetched, setHealthSnapshotFetched] = useState(false);
     // Drives both the OpenAI call and the card: a partially completed order gets no
     // request and no section at all, in every place this view is opened from.
-    const showAiInsights = useMemo(() => areAllTestsCompleted(patientData), [patientData]);
+    // Radiology-only orders get neither: the observation reasons over lab values, and an
+    // imaging report has none.
+    const showAiInsights = useMemo(
+        () =>
+            areAllTestsCompleted(patientData) &&
+            !(reportsData.length > 0 && reportsData.every((r) => isRadiologyTest(r.testName, r.testCategory))),
+        [patientData, reportsData]
+    );
     const sortedReports = useMemo(() => {
         const copy = [...reportsData];
         copy.sort((a, b) => {
@@ -1330,7 +1436,7 @@ const CommonReportView2 = ({
                 body: JSON.stringify({
                     patient: {
                         name: patientData?.patientname,
-                        age: formatAgeForDisplay(patientData?.dateOfBirth || ""),
+                        age: formatAgeForDisplay(patientData?.dateOfBirth, patientData?.age),
                         gender: patientData?.gender,
                     },
                     testFindings: aiTestFindings,
@@ -1724,6 +1830,11 @@ const CommonReportView2 = ({
     const addCanvasAtCursor = (pdf: jsPDF, canvas: HTMLCanvasElement, xMm: number, yMm: number, widthMm: number, heightMm: number) => {
         // PNG (lossless) instead of JPEG: JPEG's chroma subsampling blurs/ghosts small bold text
         // (patient names, values) even at quality 1, and jsPDF's "FAST" compression compounds it.
+        if (compactPdfRef.current) {
+            // WhatsApp copy: smaller file (see compactPdfImage). Print keeps the lossless PNG below.
+            pdf.addImage(canvasToCompactJpeg(canvas), "JPEG", xMm, yMm, widthMm, heightMm, undefined, "FAST");
+            return;
+        }
         const imgData = canvas.toDataURL("image/png");
         pdf.addImage(imgData, "PNG", xMm, yMm, widthMm, heightMm, undefined, "NONE");
     };
@@ -1783,7 +1894,7 @@ const CommonReportView2 = ({
         measurementHost.style.position = "absolute";
         measurementHost.style.left = "-9999px";
         measurementHost.style.top = "0";
-        measurementHost.style.width = "210mm";
+        measurementHost.style.width = `${printGeometry.layoutWidthMm}mm`;
         measurementHost.style.visibility = "hidden";
         measurementHost.style.pointerEvents = "none";
         document.body.appendChild(measurementHost);
@@ -1890,13 +2001,15 @@ const CommonReportView2 = ({
         return packed.nodes.length > 0 ? packed.nodes : [tableWrapper.cloneNode(true) as HTMLElement];
     };
 
-    const printReports = async () => {
+    // Builds the report PDF and returns it. Shared by the Print button (opens it in a tab) and the
+    // WhatsApp dispatcher (uploads it), so both always produce exactly the same document.
+    // Throws PdfUserError for problems worth telling the user about; anything else is unexpected.
+    const generatePdfBlob = async (): Promise<Blob> => {
         if (!reportRef.current || selectedReportIds.length === 0) {
-            toast.error("Select at least one report to print");
-            return;
+            throw new PdfUserError("Select at least one report to print");
         }
 
-        setPrinting(true);
+        const { layoutWidthMm, marginXMm, pageWidthMm, topMarginMm, bottomMarginMm } = printGeometry;
         let tempContainer: HTMLDivElement | null = null;
         try {
             const pdf = new jsPDF({
@@ -1910,16 +2023,17 @@ const CommonReportView2 = ({
             const sections = shell ? [shell] : [];
 
             if (sections.length === 0) {
-                toast.error("Selected reports are unavailable for printing");
-                return;
+                throw new PdfUserError("Selected reports are unavailable for printing");
             }
 
-            const renderScale = Math.max(2, Math.min((window.devicePixelRatio || 1) * 1.5, 3));
+            const renderScale = compactPdfRef.current
+                ? WHATSAPP_CAPTURE_SCALE
+                : Math.max(2, Math.min((window.devicePixelRatio || 1) * 1.5, 3));
             tempContainer = document.createElement("div");
             tempContainer.style.position = "absolute";
             tempContainer.style.left = "-9999px";
             tempContainer.style.top = "0";
-            tempContainer.style.width = "210mm";
+            tempContainer.style.width = `${layoutWidthMm}mm`;
             tempContainer.style.padding = "0";
             tempContainer.style.margin = "0";
             tempContainer.style.backgroundColor = "#ffffff";
@@ -1932,8 +2046,8 @@ const CommonReportView2 = ({
             let headerHeightMm = 0;
             let closingHeightMm = 0;
             const pageTemplateSection = sections[0].cloneNode(true) as HTMLElement;
-            pageTemplateSection.style.width = "210mm";
-            pageTemplateSection.style.maxWidth = "210mm";
+            pageTemplateSection.style.width = `${layoutWidthMm}mm`;
+            pageTemplateSection.style.maxWidth = `${layoutWidthMm}mm`;
             pageTemplateSection.style.margin = "0 auto";
             pageTemplateSection.style.boxSizing = "border-box";
             pageTemplateSection.style.backgroundColor = "#ffffff";
@@ -1947,22 +2061,23 @@ const CommonReportView2 = ({
             if (headerTemplate) {
                 stripBlockMargins(headerTemplate);
                 headerCanvas = await renderNodeToCanvas(headerTemplate, renderScale);
-                headerHeightMm = canvasToMm(headerCanvas, PAGE_WIDTH_MM).heightMm;
+                headerHeightMm = canvasToMm(headerCanvas, pageWidthMm).heightMm;
             }
             if (closingTemplate) {
                 stripBlockMargins(closingTemplate);
                 closingCanvas = await renderNodeToCanvas(closingTemplate, renderScale);
-                closingHeightMm = canvasToMm(closingCanvas, PAGE_WIDTH_MM).heightMm;
+                closingHeightMm = canvasToMm(closingCanvas, pageWidthMm).heightMm;
             }
             tempContainer.removeChild(pageTemplateSection);
 
-            const contentTopMm = TOP_MARGIN_MM + (headerHeightMm > 0 ? headerHeightMm + BLOCK_GAP_MM : 0);
+            const contentTopMm = topMarginMm + (headerHeightMm > 0 ? headerHeightMm + BLOCK_GAP_MM : 0);
             // The closing block isn't reserved on every page -- it's appended to the normal
             // content flow after the last block, so a report that fits on one page actually
             // stays on one page instead of leaving a permanent blank gap sized for a footer
             // that only ever gets drawn on the final page.
-            const contentBottomMm = PAGE_HEIGHT_MM - BOTTOM_MARGIN_MM - CONTENT_SAFETY_MM;
-            const usableContentHeightMm = contentBottomMm - contentTopMm > 0 ? contentBottomMm - contentTopMm : USABLE_HEIGHT_MM;
+            const contentBottomMm = PAGE_HEIGHT_MM - bottomMarginMm - CONTENT_SAFETY_MM;
+            const usableContentHeightMm =
+                contentBottomMm - contentTopMm > 0 ? contentBottomMm - contentTopMm : PAGE_HEIGHT_MM - topMarginMm - bottomMarginMm;
 
             // Bottom limit that applies only to the *final* piece of content, so signature +
             // footer land on the same page as the content they close. Without this the last
@@ -2006,11 +2121,11 @@ const CommonReportView2 = ({
                 bottomLimitMm: number = contentBottomMm,
                 reserveAfterMm = 0
             ) => {
-                const { widthMm, heightMm } = canvasToMm(canvas, PAGE_WIDTH_MM);
+                const { widthMm, heightMm } = canvasToMm(canvas, pageWidthMm);
                 const remainingMm = bottomLimitMm - currentY;
 
                 if (heightMm + reserveAfterMm <= remainingMm) {
-                    addCanvasAtCursor(pdf, canvas, MARGIN_X_MM, currentY, widthMm, heightMm);
+                    addCanvasAtCursor(pdf, canvas, marginXMm, currentY, widthMm, heightMm);
                     currentY += heightMm + BLOCK_GAP_MM;
                     hasContentOnPage = true;
                     contentPages.add(currentPageNumber);
@@ -2024,7 +2139,7 @@ const CommonReportView2 = ({
                     if (hasContentOnPage) {
                         startNewPage();
                     }
-                    addCanvasAtCursor(pdf, canvas, MARGIN_X_MM, currentY, widthMm, heightMm);
+                    addCanvasAtCursor(pdf, canvas, marginXMm, currentY, widthMm, heightMm);
                     currentY += heightMm + BLOCK_GAP_MM;
                     hasContentOnPage = true;
                     contentPages.add(currentPageNumber);
@@ -2041,8 +2156,8 @@ const CommonReportView2 = ({
                     if (sliceIndex > 0 || hasContentOnPage) {
                         startNewPage();
                     }
-                    const sliceDims = canvasToMm(slice, PAGE_WIDTH_MM);
-                    addCanvasAtCursor(pdf, slice, MARGIN_X_MM, currentY, sliceDims.widthMm, sliceDims.heightMm);
+                    const sliceDims = canvasToMm(slice, pageWidthMm);
+                    addCanvasAtCursor(pdf, slice, marginXMm, currentY, sliceDims.widthMm, sliceDims.heightMm);
                     currentY += sliceDims.heightMm + BLOCK_GAP_MM;
                     hasContentOnPage = true;
                     contentPages.add(currentPageNumber);
@@ -2051,8 +2166,8 @@ const CommonReportView2 = ({
 
             for (const section of sections) {
                 const sectionClone = section.cloneNode(true) as HTMLElement;
-                sectionClone.style.width = "210mm";
-                sectionClone.style.maxWidth = "210mm";
+                sectionClone.style.width = `${layoutWidthMm}mm`;
+                sectionClone.style.maxWidth = `${layoutWidthMm}mm`;
                 sectionClone.style.margin = "0 auto";
                 sectionClone.style.boxSizing = "border-box";
                 sectionClone.style.backgroundColor = "#ffffff";
@@ -2135,11 +2250,11 @@ const CommonReportView2 = ({
                     }
 
                     const fullCanvas = await renderNodeToCanvas(node, renderScale);
-                    const fullDims = canvasToMm(fullCanvas, PAGE_WIDTH_MM);
+                    const fullDims = canvasToMm(fullCanvas, pageWidthMm);
                     const remainingMm = nodeBottomMm - currentY;
 
                     if (fullDims.heightMm <= remainingMm) {
-                        addCanvasAtCursor(pdf, fullCanvas, MARGIN_X_MM, currentY, fullDims.widthMm, fullDims.heightMm);
+                        addCanvasAtCursor(pdf, fullCanvas, marginXMm, currentY, fullDims.widthMm, fullDims.heightMm);
                         currentY += fullDims.heightMm + BLOCK_GAP_MM;
                         hasContentOnPage = true;
                         contentPages.add(currentPageNumber);
@@ -2154,7 +2269,7 @@ const CommonReportView2 = ({
                     // budgets via the node's CSS width; the previous canvas-based ratio was
                     // inflated by renderScale, producing page-overflowing chunks that fell back
                     // to slicing the canvas mid-row.
-                    const cssPxPerMm = node.offsetWidth > 0 ? node.offsetWidth / PAGE_WIDTH_MM : 96 / 25.4;
+                    const cssPxPerMm = node.offsetWidth > 0 ? node.offsetWidth / pageWidthMm : 96 / 25.4;
                     const maxChunkHeightPx = Math.max(1, Math.floor(usableContentHeightMm * cssPxPerMm));
 
                     // Chunks are budgeted against the real page bottom, NOT nodeBottomMm. The
@@ -2206,7 +2321,7 @@ const CommonReportView2 = ({
                         const chunkCanvas = await renderNodeToCanvas(chunkNode, renderScale);
                         tempContainer.removeChild(chunkNode);
 
-                        const chunkDims = canvasToMm(chunkCanvas, PAGE_WIDTH_MM);
+                        const chunkDims = canvasToMm(chunkCanvas, pageWidthMm);
                         // The final chunk of the final block is the one the closing block has to
                         // follow, so it -- and only it -- honours the reserved bottom limit.
                         // Reserving on the intermediate chunks too would cost ~1 closing block of
@@ -2222,7 +2337,7 @@ const CommonReportView2 = ({
                         }
 
                         if (chunkDims.heightMm <= usableContentHeightMm) {
-                            addCanvasAtCursor(pdf, chunkCanvas, MARGIN_X_MM, currentY, chunkDims.widthMm, chunkDims.heightMm);
+                            addCanvasAtCursor(pdf, chunkCanvas, marginXMm, currentY, chunkDims.widthMm, chunkDims.heightMm);
                             currentY += chunkDims.heightMm + BLOCK_GAP_MM;
                             hasContentOnPage = true;
                             contentPages.add(currentPageNumber);
@@ -2236,8 +2351,8 @@ const CommonReportView2 = ({
                             if (sliceIndex > 0 || hasContentOnPage) {
                                 startNewPage();
                             }
-                            const sliceDims = canvasToMm(slice, PAGE_WIDTH_MM);
-                            addCanvasAtCursor(pdf, slice, MARGIN_X_MM, currentY, sliceDims.widthMm, sliceDims.heightMm);
+                            const sliceDims = canvasToMm(slice, pageWidthMm);
+                            addCanvasAtCursor(pdf, slice, marginXMm, currentY, sliceDims.widthMm, sliceDims.heightMm);
                             currentY += sliceDims.heightMm + BLOCK_GAP_MM;
                             hasContentOnPage = true;
                             contentPages.add(currentPageNumber);
@@ -2259,23 +2374,59 @@ const CommonReportView2 = ({
             pagesToStamp.forEach((pageNo) => {
                 pdf.setPage(pageNo);
                 if (headerCanvas && headerHeightMm > 0) {
-                    addCanvasAtCursor(pdf, headerCanvas, MARGIN_X_MM, TOP_MARGIN_MM, PAGE_WIDTH_MM, headerHeightMm);
+                    addCanvasAtCursor(pdf, headerCanvas, marginXMm, topMarginMm, pageWidthMm, headerHeightMm);
                 }
             });
 
-            const pdfBlob = pdf.output("blob");
-            const pdfUrl = URL.createObjectURL(pdfBlob);
-            window.open(pdfUrl, "_blank");
-        } catch (error) {
-            console.error("PDF generation error:", error);
-            toast.error("Failed to generate PDF");
+            return pdf.output("blob");
         } finally {
             if (tempContainer && document.body.contains(tempContainer)) {
                 document.body.removeChild(tempContainer);
             }
+        }
+    };
+
+    const printReports = async () => {
+        if (!reportRef.current || selectedReportIds.length === 0) {
+            toast.error("Select at least one report to print");
+            return;
+        }
+
+        setPrinting(true);
+        try {
+            const pdfBlob = await generatePdfBlob();
+            const pdfUrl = URL.createObjectURL(pdfBlob);
+            window.open(pdfUrl, "_blank");
+        } catch (error) {
+            console.error("PDF generation error:", error);
+            toast.error(error instanceof PdfUserError ? error.message : "Failed to generate PDF");
+        } finally {
             setPrinting(false);
         }
     };
+
+    // Hand the PDF builder to the WhatsApp dispatcher when it renders this view off-screen. Re-assigned
+    // after every render so `build` always closes over the current selection and layout.
+    useEffect(() => {
+        if (!pdfExportRef) return;
+        pdfExportRef.current = {
+            build: async () => {
+                compactPdfRef.current = true;
+                try {
+                    return await generatePdfBlob();
+                } finally {
+                    compactPdfRef.current = false;
+                }
+            },
+            isReady: () => selectedReportIds.length > 0 && !printing && !healthSnapshotLoading && !aiInsightsLoading,
+        };
+    });
+    useEffect(() => {
+        if (!pdfExportRef) return;
+        return () => {
+            pdfExportRef.current = null;
+        };
+    }, [pdfExportRef]);
 
     if (!Array.isArray(reportsData) || reportsData.length === 0) {
         return (
@@ -2351,7 +2502,7 @@ const CommonReportView2 = ({
     };
 
     const isDetailedReportEntry = (report: ConsolidatedReport) => {
-        if (report.reportJson) return true;
+        if (report.reportJson || findRadiologyReport(report)) return true;
         const rows = report.testRows && report.testRows.length > 0 ? report.testRows : [];
         return rows.some((row) => (row.referenceDescription || '').toUpperCase() === 'DETAILED REPORT');
     };
@@ -2560,7 +2711,10 @@ const CommonReportView2 = ({
                         className="px-2 py-1 text-xs"
                         style={{ color: REPORT_COLORS.neutral900, borderBottom: RESULT_TABLE_ROW_BORDER, ...RESULT_CELL_VALIGN }}
                     >
-                        <p className="font-semibold whitespace-pre-wrap">{resultValue}</p>
+                        {!isFieldTypeTokenRow(row) && row.testParameter && (
+                            <p className="font-semibold">{row.testParameter}</p>
+                        )}
+                        <p className={`${isFieldTypeTokenRow(row) ? "font-semibold " : ""}whitespace-pre-wrap break-words`}>{resultValue}</p>
                         {showDescription && <p className="mt-0.5">{row.description}</p>}
                     </td>
                 </tr>
@@ -2569,6 +2723,21 @@ const CommonReportView2 = ({
 
         return elements;
     };
+
+    // The saved radiology report of a printed test: matched by test id through the visit's tests,
+    // or, when ids are unavailable, when the visit has exactly one imaging test and one report.
+    const findRadiologyReport = (report: ConsolidatedReport): RadiologyReport | undefined => {
+        if (!radiologyReports?.length || !isRadiologyTest(report.testName, report.testCategory)) return undefined;
+        const name = (report.testName || "").trim().toUpperCase();
+        const testId = patientData?.tests?.find((t) => (t.name || "").trim().toUpperCase() === name)?.id;
+        const byId = testId !== undefined ? radiologyReports.find((r) => r.testId === testId) : undefined;
+        if (byId) return byId;
+        const imagingEntries = reportsData.filter((r) => isRadiologyTest(r.testName, r.testCategory));
+        return imagingEntries.length === 1 && radiologyReports.length === 1 ? radiologyReports[0] : undefined;
+    };
+
+    const hasRadiologyReports = reportsData.some((r) => isRadiologyTest(r.testName, r.testCategory));
+    const hasNonRadiologyReports = reportsData.some((r) => !isRadiologyTest(r.testName, r.testCategory));
 
     const renderTestCardBody = (report: ConsolidatedReport, index: number) => {
         const rows =
@@ -2589,10 +2758,11 @@ const CommonReportView2 = ({
         const quantitativeRows = rows.filter((row) => !isExcludedQualitativeRow(row));
         const isCBCTest = (report.testName || "").toUpperCase().includes("CBC");
         const firstRow = rows[0];
-        const shouldHideResultTable = rows.length > 0 && isExcludedQualitativeRow(firstRow);
+        const shouldHideResultTable = rows.length > 0 && isFieldTypeTokenRow(firstRow);
 
         const hasDetailedReportRow = rows.some(row => (row.referenceDescription || '').toUpperCase() === 'DETAILED REPORT');
-        const detailedEntry = (report.reportJson || hasDetailedReportRow)
+        const radiologyReport = findRadiologyReport(report);
+        const detailedEntry = (report.reportJson || hasDetailedReportRow || radiologyReport)
             ? { reportJson: report.reportJson, referenceRanges: report.referenceRanges }
             : null;
 
@@ -2621,7 +2791,7 @@ const CommonReportView2 = ({
                 {(detailedEntry || shouldHideResultTable) && renderSectionTitleBand(`${index}. ${report.testName}`)}
 
                 <div className={detailedEntry || shouldHideResultTable ? "p-2" : ""}>
-                    {detailedEntry && detailedEntry.reportJson && (
+                    {detailedEntry && (detailedEntry.reportJson || radiologyReport) && (
                         <div className="w-full">
                             <div
                                 className="report-html"
@@ -2630,9 +2800,21 @@ const CommonReportView2 = ({
                                     fontSize: '11px',
                                     lineHeight: '1.4'
                                 }}
-                                dangerouslySetInnerHTML={{ __html: buildDetailedReportHTML(detailedEntry.reportJson) }}
+                                dangerouslySetInnerHTML={{ __html: radiologyReport ? buildRadiologyReportHTML(radiologyReport) : buildDetailedReportHTML(detailedEntry.reportJson) }}
                             />
                             {renderReferenceRanges(detailedEntry.referenceRanges, report.testName)}
+                            {radiologyReport && radiologyReport.signatories?.length > 0 && (
+                                <div className="mt-3 flex flex-wrap items-start justify-start gap-x-8 gap-y-2 text-left">
+                                    {radiologyReport.signatories.map((doctor) => (
+                                        <div key={doctor.doctorId}>
+                                            <p className="text-xs font-bold leading-normal" style={{ color: REPORT_COLORS.neutral900 }}>{doctor.doctorName}</p>
+                                            {doctor.designation && (
+                                                <p className="text-[10px] leading-normal mt-0.5" style={{ color: REPORT_COLORS.neutral600 }}>{doctor.designation}</p>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     )}
 
@@ -2684,7 +2866,10 @@ const CommonReportView2 = ({
 
                                                     return (
                                                         <div key={`qual-desc-${report.reportId}-${idx}`} className="text-xs">
-                                                            <p className="text-black leading-normal font-semibold whitespace-pre-wrap">{resultValue}</p>
+                                                            {!isFieldTypeTokenRow(row) && row.testParameter && (
+                                                                <p className="text-black font-semibold">{row.testParameter}</p>
+                                                            )}
+                                                            <p className={`text-black leading-normal whitespace-pre-wrap break-words ${isFieldTypeTokenRow(row) ? "font-semibold" : ""}`}>{resultValue}</p>
                                                             {showDescription && (
                                                                 <p className="text-black mb-1">{row.description}</p>
                                                             )}
@@ -2733,36 +2918,45 @@ const CommonReportView2 = ({
     return (
         <div className="max-w-4xl mx-auto text-black font-sans" style={{ fontFamily: DEFAULT_FONT_FAMILY }}>
             {!hidePrintButton && (
-                <div className="print:hidden mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="print:hidden mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                     <div>
                         <p className="text-sm font-medium text-black">{totalReports} tests found</p>
                         <p className="text-xs text-black">{selectedCount} selected</p>
                     </div>
-                    <button
-                        onClick={printReports}
-                        // The report itself no longer waits on the Health Snapshot, so hold
-                        // just the print button until it lands -- otherwise a PDF captured in
-                        // that window would bake in the trend card's inline loading state.
-                        disabled={printing || selectedCount === 0 || healthSnapshotLoading}
-                        className="inline-flex items-center justify-center rounded-full bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                        {printing ? (
-                            <>
-                                <svg className="mr-2 h-4 w-4 animate-spin" viewBox="0 0 24 24">
-                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4l3-3-3-3v4a8 8 0 105 7.75l-1.5-.87A6 6 0 114 12z"></path>
-                                </svg>
-                                Generating...
-                            </>
-                        ) : (
-                            <>
-                                <svg className="mr-2 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-                                </svg>
-                                Print Selected
-                            </>
-                        )}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                        {/* Applies to every selected report in the PDF. */}
+                        <PrintTypeSelect
+                            value={printType}
+                            onChange={setPrintType}
+                            options={PRINT_TYPE_OPTIONS}
+                            disabled={printing}
+                        />
+                        <button
+                            onClick={printReports}
+                            // The report itself no longer waits on the Health Snapshot, so hold
+                            // just the print button until it lands -- otherwise a PDF captured in
+                            // that window would bake in the trend card's inline loading state.
+                            disabled={printing || selectedCount === 0 || healthSnapshotLoading}
+                            className="inline-flex w-full sm:w-auto items-center justify-center rounded-full bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                            {printing ? (
+                                <>
+                                    <svg className="mr-2 h-4 w-4 animate-spin" viewBox="0 0 24 24">
+                                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4l3-3-3-3v4a8 8 0 105 7.75l-1.5-.87A6 6 0 114 12z"></path>
+                                    </svg>
+                                    Generating...
+                                </>
+                            ) : (
+                                <>
+                                    <svg className="mr-2 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                                    </svg>
+                                    Print Selected
+                                </>
+                            )}
+                        </button>
+                    </div>
                 </div>
             )}
 
@@ -2808,41 +3002,53 @@ const CommonReportView2 = ({
             )}
 
             {/* Fluid on screen (shrinks with the viewport); the PDF pipeline clones the
-                shell into an off-screen 210mm container, so print output is unaffected. */}
+                shell into an off-screen container of its own, so print output is unaffected.
+                On letterhead the padding previews the stock's pre-printed bands -- the same
+                blank space the invoice preview shows. */}
             <div
                 ref={reportRef}
                 className="bg-white p-3 sm:p-6"
                 style={{
                     width: "100%",
-                    maxWidth: "210mm",
+                    maxWidth: `${A4_WIDTH_MM}mm`,
                     margin: "0 auto",
                     boxSizing: "border-box",
+                    ...(isLetterhead && {
+                        paddingTop: LETTERHEAD_MARGINS.top,
+                        paddingBottom: LETTERHEAD_MARGINS.bottom,
+                        paddingLeft: LETTERHEAD_MARGINS.left,
+                        paddingRight: LETTERHEAD_MARGINS.right,
+                    }),
                 }}
             >
                 <section data-report-shell className="flex flex-col">
-                    {/* ================= HEADER ================= */}
+                    {/* ================= HEADER =================
+                        On letterhead the stock already carries the logo/name/address, so only
+                        the patient card below is drawn (and repeated on every PDF page). */}
                     <div className="bg-white" data-print-block data-print-role="header">
-                        <div className="flex flex-row items-start mb-2">
-                            <div className="flex flex-row items-center">
-                                <img
-                                    src="/report/image%201.png"
-                                    alt="Lab Logo"
-                                    className="w-20 h-12 object-contain mr-3 flex-shrink-0"
-                                    crossOrigin="anonymous"
-                                    data-print-logo="true"
-                                />
-                                <div
-                                    className="flex flex-col justify-center pl-4"
-                                    style={{ borderLeft: `1px solid ${REPORT_COLORS.neutral100}` }}
-                                >
-                                    <h1 className="text-base font-bold leading-normal" style={{ color: REPORT_COLORS.neutral900 }}>{currentLab?.name}</h1>
-                                    <p className="text-[9px] leading-tight w-44 mt-0.5" style={{ color: REPORT_COLORS.neutral600 }}>
-                                        {[currentLab?.address, currentLab?.city, currentLab?.state].filter(Boolean).join(', ')}
-                                        {currentLab?.labPhone && ` PHONE: ${currentLab.labPhone}`}
-                                    </p>
+                        {showLabHeader && (
+                            <div className="flex flex-row items-start mb-2">
+                                <div className="flex flex-row items-center">
+                                    <img
+                                        src="/report/image%201.png"
+                                        alt="Lab Logo"
+                                        className="w-20 h-12 object-contain mr-3 flex-shrink-0"
+                                        crossOrigin="anonymous"
+                                        data-print-logo="true"
+                                    />
+                                    <div
+                                        className="flex flex-col justify-center pl-4"
+                                        style={{ borderLeft: `1px solid ${REPORT_COLORS.neutral100}` }}
+                                    >
+                                        <h1 className="text-base font-bold leading-normal" style={{ color: REPORT_COLORS.neutral900 }}>{currentLab?.name}</h1>
+                                        <p className="text-[9px] leading-tight w-44 mt-0.5" style={{ color: REPORT_COLORS.neutral600 }}>
+                                            {[currentLab?.address, currentLab?.city, currentLab?.state].filter(Boolean).join(', ')}
+                                            {currentLab?.labPhone && ` PHONE: ${currentLab.labPhone}`}
+                                        </p>
+                                    </div>
                                 </div>
                             </div>
-                        </div>
+                        )}
 
                         {/* Patient Details Card */}
                         {/*
@@ -2862,7 +3068,7 @@ const CommonReportView2 = ({
                                     {[
                                         [
                                             { icon: "/report/user.png", label: "Patient Name", value: patientData?.patientname || 'N/A', noWrap: false },
-                                            { icon: "/report/users.png", label: "Age / Sex", value: `${formatAgeForDisplay(patientData?.dateOfBirth || '')} / ${patientData?.gender ? patientData.gender.slice(0, 1).toUpperCase() : 'N/A'}`, noWrap: true },
+                                            { icon: "/report/users.png", label: "Age / Sex", value: `${formatAgeForDisplay(patientData?.dateOfBirth, patientData?.age)} / ${patientData?.gender ? patientData.gender.slice(0, 1).toUpperCase() : 'N/A'}`, noWrap: true },
                                             { icon: "/report/id-card.png", label: "Patient No.", value: primaryReport?.patientCode || "N/A", noWrap: true },
                                             { icon: "/report/clipboard-check.png", label: "Patient Type", value: patientData?.visitType || "N/A", noWrap: true },
                                         ],
@@ -3160,11 +3366,15 @@ const CommonReportView2 = ({
                         </div> */}
 
                         <div className="w-full flex items-end justify-around text-center pb-1">
+                            {/* The technician and pathologist sign the lab results; imaging reports carry their own doctors under each report */}
+                            {(hasNonRadiologyReports || !hasRadiologyReports) && (
                             <div className="flex flex-col items-center pb-4">
                                 <div className="h-8" />
                                 <p className="text-[10px] font-bold leading-normal" style={{ color: REPORT_COLORS.neutral900 }}>Lab Technician</p>
                             </div>
+                            )}
 
+                            {(hasNonRadiologyReports || !hasRadiologyReports) && (
                             <div className="flex flex-col items-center">
                                 {/* <h3 className="text-xs font-bold uppercase" style={{ color: REPORT_COLORS.secondary800 }}>Lab Approval</h3> */}
                                 <img
@@ -3177,6 +3387,7 @@ const CommonReportView2 = ({
                                 <p className="text-[10px] leading-normal mt-0.5" style={{ color: REPORT_COLORS.neutral600 }}>MBBS, MD (Pathology)</p>
                                 <p className="text-[10px] leading-normal mt-0.5 pb-0.5" style={{ color: REPORT_COLORS.neutral600 }}>Consultant Pathologist</p>
                             </div>
+                            )}
                         </div>
                     </div>
                     </div>

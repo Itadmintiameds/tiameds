@@ -4,7 +4,7 @@ import { CogIcon,
    HomeIcon,
     // ShoppingCartIcon,
     UserGroupIcon, UsersIcon } from "@heroicons/react/24/outline";
-import { ClipboardListIcon, FlaskConical } from "lucide-react";
+import { ClipboardListIcon, FlaskConical, UserIcon } from "lucide-react";
 import { FaPeriscope } from "react-icons/fa";
 import { FaUserDoctor } from "react-icons/fa6";
 import { PiPackageFill } from "react-icons/pi";
@@ -65,6 +65,7 @@ const baseNavigation: BaseNavigationItem[] = [
       { name: "Tests", href: "/dashboard/test", icon: ClipboardListIcon, allowedRoles: ["SUPERADMIN", "ADMIN", "TECHNICIAN", "DESKROLE"] },
       { name: "Doctors", href: "/dashboard/doctor", icon: FaUserDoctor },
       { name: "Sample List", href: "/dashboard/sample/add", icon: FaPeriscope },
+      { name: "Parameter List", href: "/dashboard/parameter", icon: ClipboardListIcon, allowedRoles: ["SUPERADMIN", "ADMIN", "TECHNICIAN"] },
       // { name: "Sample Collection", href: "/dashboard/sample", icon: ClipboardListIcon },
       // {name : "Patient Details",href : "/dashboard/patientdetails", icon: MdMan}, // Hidden for this release
     ],
@@ -86,6 +87,13 @@ const baseNavigation: BaseNavigationItem[] = [
       { name: "Manage Members", href: "/dashboard/technicians", icon: ClipboardListIcon },
     ],
   },
+  // SUPERADMIN is excluded: they already have "Profile" under Settings.
+  {
+    name: "User Profile",
+    href: "/dashboard/user-profile",
+    icon: UserIcon,
+    allowedRoles: ["ADMIN", "TECHNICIAN", "DESKROLE"],
+  },
   // {
   //   name: "Inventory",
   //   icon: ShoppingCartIcon,
@@ -105,9 +113,9 @@ const baseNavigation: BaseNavigationItem[] = [
     icon: CogIcon,
     allowedRoles: ["SUPERADMIN", "ADMIN"],
     children: [
-      // { name: "Profile", href: "/dashboard/profile", icon: UserIcon },
+      { name: "Profile", href: "/dashboard/profile", icon: UserIcon, allowedRoles: ["SUPERADMIN"] },
       // { name: "Preferences", href: "#", icon: ClipboardListIcon },
-      { name: "Lab", href: "/dashboard/lab", icon: FlaskConical },
+      { name: "Lab", href: "/dashboard/lab", icon: FlaskConical, allowedRoles: ["SUPERADMIN"] },
       // { name:"Report Settings", href: "/dashboard/reportsettings", icon: DocumentTextIcon},
     ],
   },

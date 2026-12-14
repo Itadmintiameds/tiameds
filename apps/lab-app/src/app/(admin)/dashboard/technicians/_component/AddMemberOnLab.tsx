@@ -5,6 +5,7 @@ import Modal from "@/app/(admin)/component/common/Model";
 import Pagination from "@/app/(admin)/component/common/Pagination";
 import TableComponent from "@/app/(admin)/component/common/TableComponent";
 import { useLabs } from "@/context/LabContext";
+import { useAuth } from "@/hooks/useAuth";
 import React, { useEffect, useState } from "react";
 import { FaEdit, FaSearch, FaUserPlus, FaTimes, FaUser as FaUserIcon } from "react-icons/fa";
 import { FiUserPlus } from "react-icons/fi";
@@ -12,8 +13,10 @@ import { RiShieldUserFill } from "react-icons/ri";
 import { TbLockPassword } from "react-icons/tb";
 import Select, { MultiValue } from 'react-select';
 import { toast } from "react-toastify";
+import { isUserRequestPending } from "../../../../../../services/notificationServices";
 import { createMember, getMembersOfLab, updateMember } from "../../../../../../services/technicianServices";
 import UpdateUserPassword from "./UpdateUserPassword";
+import { getRoleLabel } from "@/utils/roleLabels";
 
 export const memberSchema = z.object({
     username: z.string()
@@ -104,7 +107,12 @@ const AddMemberOnLab = ({ closeModal }: AddMemberOnLabProps = {}) => {
     const [isEditing, setIsEditing] = useState(false);
     const [currentMemberId, setCurrentMemberId] = useState<string | null>(null);
     const { currentLab } = useLabs();
+    const { user } = useAuth();
+    // Only a super admin may reset another user's password; admins are not authorised to.
+    const canResetPassword = !!user?.roles?.some((r: string) => r.toUpperCase() === "SUPERADMIN");
     const [formData, setFormData] = useState<FormData>(initialFormState);
+    // Snapshot of the member as loaded into the edit form; used to detect real changes.
+    const [originalFormData, setOriginalFormData] = useState<FormData | null>(null);
     const [members, setMembers] = useState<Member[]>([]);
     const [selectedRoles, setSelectedRoles] = useState<Option[]>([]);
     const [refreshMembers, setRefreshMembers] = useState(false);
@@ -117,9 +125,9 @@ const AddMemberOnLab = ({ closeModal }: AddMemberOnLabProps = {}) => {
     const [itemsPerPage] = useState(5);
 
     const roleOptions: Option[] = [
-        { value: 'ADMIN', label: 'Admin' },
-        { value: 'TECHNICIAN', label: 'Technician' },
-        { value: 'DESKROLE', label: 'Desk Role' },
+        { value: 'ADMIN', label: getRoleLabel('ADMIN') },
+        { value: 'TECHNICIAN', label: getRoleLabel('TECHNICIAN') },
+        { value: 'DESKROLE', label: getRoleLabel('DESKROLE') },
     ];
 
     useEffect(() => {
@@ -332,7 +340,11 @@ const AddMemberOnLab = ({ closeModal }: AddMemberOnLabProps = {}) => {
                     updatePayload
                 );
 
-                if (response?.data) {
+                if (isUserRequestPending(response)) {
+                    // An admin's change waits for a super admin; nothing was changed yet.
+                    toast.info(response.message || "Update sent to a super admin for approval.");
+                    handleCancel();
+                } else if (response?.data) {
                     setMembers(prevMembers =>
                         prevMembers.map(member =>
                             member.id === currentMemberId ? { ...member, ...response.data } : member
@@ -352,7 +364,11 @@ const AddMemberOnLab = ({ closeModal }: AddMemberOnLabProps = {}) => {
                     isVerified: true,
                 });
 
-                if (response?.data) {
+                if (isUserRequestPending(response)) {
+                    toast.info(response.message || "User creation sent to a super admin for approval.");
+                    setFormData(initialFormState);
+                    setSelectedRoles([]);
+                } else if (response?.data) {
                     setMembers(prevMembers => [response.data, ...prevMembers]);
                     setRefreshMembers(prev => !prev);
                     toast.success("Member added successfully.");
@@ -376,7 +392,7 @@ const AddMemberOnLab = ({ closeModal }: AddMemberOnLabProps = {}) => {
             memberRoles.includes(option.value)
         );
 
-        setFormData({
+        const editData: FormData = {
             username: member.username,
             firstName: member.firstName,
             lastName: member.lastName,
@@ -386,7 +402,9 @@ const AddMemberOnLab = ({ closeModal }: AddMemberOnLabProps = {}) => {
             roles: memberRoles,
             password: "", // Don't include password in edit mode
             enabled: member.enabled ?? true,
-        });
+        };
+        setFormData(editData);
+        setOriginalFormData(editData);
         setSelectedRoles(selected);
         setIsEditing(true);
         setCurrentMemberId(member.id);
@@ -394,12 +412,25 @@ const AddMemberOnLab = ({ closeModal }: AddMemberOnLabProps = {}) => {
 
     const handleCancel = () => {
         setFormData(initialFormState);
+        setOriginalFormData(null);
         setSelectedRoles([]);
         setIsEditing(false);
         setCurrentMemberId(null);
         setErrors({});
         setTouched({});
     };
+
+    // In edit mode, "Update Member" stays disabled until something differs from the loaded member.
+    const hasChanges = !isEditing || !originalFormData || (
+        formData.username !== originalFormData.username ||
+        formData.firstName !== originalFormData.firstName ||
+        formData.lastName !== originalFormData.lastName ||
+        formData.phone !== originalFormData.phone ||
+        formData.email !== originalFormData.email ||
+        formData.city !== originalFormData.city ||
+        (formData.enabled ?? true) !== (originalFormData.enabled ?? true) ||
+        [...formData.roles].sort().join(",") !== [...originalFormData.roles].sort().join(",")
+    );
 
     const handleUpdatePassword = (member: Member) => {
         setMemberToUpdate(member);
@@ -467,7 +498,7 @@ const AddMemberOnLab = ({ closeModal }: AddMemberOnLabProps = {}) => {
                             key={role}
                             className="px-2 py-1 text-xs rounded-full bg-indigo-100 text-indigo-800 font-medium"
                         >
-                            {role}
+                            {getRoleLabel(role)}
                         </span>
                     ))}
                 </div>
@@ -512,9 +543,14 @@ const AddMemberOnLab = ({ closeModal }: AddMemberOnLabProps = {}) => {
                                 <FaEdit className="h-4 w-4" />
                             </button>
                                 <button
-                                    onClick={() => handleUpdatePassword(member)}
-                                className="p-1.5 text-red-600 hover:text-red-800 hover:bg-red-50 rounded-md transition-colors"
-                                    title="Update Password"
+                                    onClick={() => canResetPassword && handleUpdatePassword(member)}
+                                    disabled={!canResetPassword}
+                                    className={`p-1.5 rounded-md transition-colors ${
+                                        canResetPassword
+                                            ? "text-red-600 hover:text-red-800 hover:bg-red-50"
+                                            : "text-gray-400 cursor-not-allowed"
+                                    }`}
+                                    title={canResetPassword ? "Update Password" : "Only a super admin can update a user's password"}
                                 >
                                 <TbLockPassword className="h-4 w-4" />
                                 </button>
@@ -856,7 +892,8 @@ const AddMemberOnLab = ({ closeModal }: AddMemberOnLabProps = {}) => {
                                     <div className="flex gap-3 pt-3">
                                         <button
                                             type="submit"
-                                            disabled={loading}
+                                            disabled={loading || !hasChanges}
+                                            title={isEditing && !hasChanges ? "Make a change to enable update" : undefined}
                                             className="flex-1 px-4 py-2.5 text-sm font-medium text-white rounded-lg transition-all duration-200 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                                             style={{
                                                 background: `linear-gradient(135deg, #8B5CF6 0%, #7C3AED 100%)`

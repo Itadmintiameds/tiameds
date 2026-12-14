@@ -8,15 +8,23 @@ import { useLabs } from '@/context/LabContext';
 // import { PatientData } from '@/types/sample/sample';
 import { TestList, TestReferancePoint } from '@/types/test/testlist';
 import { calculateAgeObject } from '@/utils/ageUtils';
+import {
+  isRadiologyTest,
+  createRadiologyReportPoint,
+  hasDetailedReportPoint as pointsHaveDetailedReport,
+} from '@/utils/radiology';
 import { hasValidDropdown, parseDropdownField, DropdownItem } from '@/utils/dropdownParser';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { TbReportMedical, TbChevronLeft,} from "react-icons/tb";
 import { toast } from 'react-toastify';
 import AutoCalculation from './AutoCalculation';
 import DetailedReportEditor from './DetailedReportEditor';
+import RadiologyReportPanel, { useRadiologyReport } from './RadiologyReportPanel';
 import NewModal from "../../../newcommoncomponent/NewModal";
 import { FaChevronDown } from "react-icons/fa";
 import { createPortal } from "react-dom";
+import { getPointLabel } from "@/utils/referencePointLabel";
+import { requestWhatsAppReport } from "@/lib/whatsapp/whatsappReportBus";
 
 export interface Patient {
   visitId: number;
@@ -326,6 +334,30 @@ const getStatusLabel = (status: string) => {
 
 const normalizeKey = (value?: string) => (value || '').trim().toUpperCase();
 
+// Pairs each reference point with its saved report row (by index in `points`). Saved rows are
+// keyed by the parameter name (older ones by the description type), and one parameter can have
+// several points / rows, so each row is used at most once, in order.
+const matchReportItemsToPoints = <T extends { referenceDescription?: string }>(
+  points: TestReferancePoint[],
+  items: T[]
+): (T | undefined)[] => {
+  const used = new Set<number>();
+  const take = (predicate: (item: T) => boolean) => {
+    const idx = items.findIndex((item, i) => !used.has(i) && predicate(item));
+    if (idx < 0) return undefined;
+    used.add(idx);
+    return items[idx];
+  };
+  return points.map((point) => {
+    const label = normalizeKey(getPointLabel(point));
+    const description = normalizeKey(point.testDescription);
+    return (
+      take(item => normalizeKey(item.referenceDescription) === label) ??
+      take(item => normalizeKey(item.referenceDescription) === description)
+    );
+  });
+};
+
 const PatientReportDataEdit: React.FC<PatientReportDataEditProps> = ({
   editPatient,
   selectedTest,
@@ -469,6 +501,25 @@ const PatientReportDataEdit: React.FC<PatientReportDataEditProps> = ({
         filteredData[selectedTest.name] = refPointsRaw;
       }
 
+      // Parameters added to the test after this report was generated have no saved row; leave
+      // them out so editing only shows what the report was generated with. If nothing matches
+      // at all (unrecognised legacy rows), keep every point rather than showing an empty form.
+      const candidatePoints = filteredData[selectedTest.name] || [];
+      const candidateMatches = matchReportItemsToPoints(candidatePoints, mappedReportData);
+      if (candidateMatches.some(Boolean)) {
+        filteredData[selectedTest.name] = candidatePoints.filter((_, i) => candidateMatches[i]);
+      }
+
+      // Radiology test without a configured report template (e.g. saved earlier as RADIOLOGY_TEST):
+      // add an empty one so the report can be written with the USG format library.
+      const refCategory = selectedTest.category || refPointsRaw.find(point => point?.category)?.category || '';
+      if (isRadiologyTest(selectedTest.name, refCategory) && !pointsHaveDetailedReport(filteredData[selectedTest.name] || [])) {
+        filteredData[selectedTest.name] = [
+          ...(filteredData[selectedTest.name] || []).filter(Boolean),
+          createRadiologyReportPoint(selectedTest.name, refCategory),
+        ];
+      }
+
       const detailedPointIndex = filteredData[selectedTest.name]?.findIndex(
         point => (point.testDescription || '').toUpperCase() === 'DETAILED REPORT'
       );
@@ -485,13 +536,9 @@ const PatientReportDataEdit: React.FC<PatientReportDataEditProps> = ({
       const refPoints = filteredData[selectedTest.name] || [];
 
       // In the fetchReferenceData function, when setting initial input values:
-mappedReportData.forEach((reportItem) => {
-  const reportKey = normalizeKey(reportItem.referenceDescription);
-  const pointIndex = refPoints.findIndex(
-    point => normalizeKey(point.testDescription) === reportKey
-  );
-
-  if (pointIndex >= 0) {
+const matchedItems = matchReportItemsToPoints(refPoints, mappedReportData);
+matchedItems.forEach((reportItem, pointIndex) => {
+  if (reportItem) {
     if (!initialInputValues[selectedTest.name]) {
       initialInputValues[selectedTest.name] = {};
     }
@@ -636,11 +683,35 @@ mappedReportData.forEach((reportItem) => {
     }
   };
 
+  // Visit tests opened from the collection table carry no category, so fall back to the
+  // category stored on the test's reference points.
+  const selectedRefPoints = referencePoints[selectedTest.name] || [];
+  const testCategory =
+    selectedTest.category || selectedRefPoints.find(point => point.category)?.category || '';
+  const isRadiology = isRadiologyTest(selectedTest.name, testCategory);
+  const hasDetailedReportPoint = selectedRefPoints.some(
+    point => (point.testDescription || '').toUpperCase() === 'DETAILED REPORT'
+  );
+  const hasRegularParams = selectedRefPoints.some(
+    point => (point.testDescription || '').toUpperCase() !== 'DETAILED REPORT'
+  );
+
+  // Imaging reports are also saved to the radiology report API (signing doctors, impression, history)
+  const isRadiologyReport = isRadiology && hasDetailedReportPoint;
+  const radiology = useRadiologyReport({
+    labId: currentLab?.id,
+    visitId: editPatient.visitId,
+    testId: selectedTest.id,
+    enabled: isRadiologyReport,
+  });
+  const getRadiologyReportJson = () =>
+    selectedRefPoints.find(point => (point.testDescription || '').toUpperCase() === 'DETAILED REPORT')?.reportJson;
+
   const validateForm = () => {
     const errors: Record<string, boolean> = {};
     let isValid = true;
 
-    if (selectedTest.category === 'RADIOLOGY') {
+    if (isRadiology && (!hasRegularParams || hasDetailedReportPoint)) {
       setValidationErrors({});
       return true;
     }
@@ -675,6 +746,14 @@ mappedReportData.forEach((reportItem) => {
       return;
     }
 
+    if (isRadiologyReport) {
+      const radiologyError = radiology.validate(getRadiologyReportJson());
+      if (radiologyError) {
+        toast.error(radiologyError);
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     try {
       if (!currentLab?.id) {
@@ -687,7 +766,9 @@ mappedReportData.forEach((reportItem) => {
       const refPoints = referencePoints[selectedTest.name] || [];
       const testInputs = inputValues[selectedTest.name] || {};
 
-      if (selectedTest.category === 'RADIOLOGY') {
+      // Legacy radiology rows without a template; tests with a DETAILED REPORT template go through
+      // the regular path below so the written report (reportJson) is saved.
+      if (isRadiology && !hasDetailedReportPoint && !hasRegularParams) {
         const existingItem = existingReportData[0];
         if (!existingItem?.report_id) {
           toast.error('Report ID missing for radiology test. Cannot update.');
@@ -697,7 +778,7 @@ mappedReportData.forEach((reportItem) => {
           report_id: existingItem.report_id,
           visit_id: editPatient.visitId.toString(),
           testName: selectedTest.name,
-          testCategory: selectedTest.category,
+          testCategory: testCategory,
           patientName: editPatient.patientname,
           referenceDescription: 'RADIOLOGY_TEST',
           referenceRange: 'N/A',
@@ -707,12 +788,24 @@ mappedReportData.forEach((reportItem) => {
           description: 'Imaging test - Results provided separately',
         });
       } else {
+        const matchedExistingItems = matchReportItemsToPoints(refPoints, existingReportData);
         refPoints.forEach((point, index) => {
           const descriptionUpper = (point.testDescription || '').toUpperCase();
+          // Imaging reports carry only the written report, not parameter rows
+          if (isRadiologyReport && descriptionUpper !== 'DETAILED REPORT') return;
           if (descriptionUpper === 'DETAILED REPORT') {
-            const existingItem = existingReportData.find(
-              item => normalizeKey(item.referenceDescription) === normalizeKey(point.testDescription)
-            );
+            // Rows saved before parameters existed are keyed by the description type;
+            // radiology reports saved before a template existed use the RADIOLOGY_TEST row
+            const existingItem =
+              existingReportData.find(
+                item => normalizeKey(item.referenceDescription) === normalizeKey(getPointLabel(point))
+              ) ??
+              existingReportData.find(
+                item => normalizeKey(item.referenceDescription) === normalizeKey(point.testDescription)
+              ) ??
+              (isRadiology
+                ? existingReportData.find(item => normalizeKey(item.referenceDescription) === normalizeKey('RADIOLOGY_TEST'))
+                : undefined);
             if (!existingItem?.report_id) {
               missingReportIds.push(point.testDescription || 'DETAILED REPORT');
               return;
@@ -721,7 +814,7 @@ mappedReportData.forEach((reportItem) => {
               report_id: existingItem.report_id,
               visit_id: editPatient.visitId.toString(),
               testName: selectedTest.name,
-              testCategory: selectedTest.category,
+              testCategory: testCategory,
               patientName: editPatient.patientname,
               referenceDescription: point.testDescription || 'DETAILED REPORT',
               referenceRange: 'N/A',
@@ -793,11 +886,9 @@ mappedReportData.forEach((reportItem) => {
               referenceRange = resolvedReferenceRange;
             }
 
-            const existingItem = existingReportData.find(
-              item => normalizeKey(item.referenceDescription) === normalizeKey(point.testDescription)
-            );
+            const existingItem = matchedExistingItems[index];
             if (!existingItem?.report_id) {
-              missingReportIds.push(point.testDescription || 'Unknown');
+              missingReportIds.push(getPointLabel(point) || 'Unknown');
               return;
             }
 
@@ -805,9 +896,9 @@ mappedReportData.forEach((reportItem) => {
               report_id: existingItem.report_id,
               visit_id: editPatient.visitId.toString(),
               testName: selectedTest.name,
-              testCategory: selectedTest.category,
+              testCategory: testCategory,
               patientName: editPatient.patientname,
-              referenceDescription: point.testDescription || "No reference description available",
+              referenceDescription: getPointLabel(point) || "No reference description available",
               referenceRange: referenceRange,
               enteredValue: finalValue,
               referenceAgeRange: `${point.ageMin ?? "N/A"} ${point.minAgeUnit ?? "YEARS"} - ${point.ageMax ?? "N/A"} ${point.maxAgeUnit ?? "YEARS"}`,
@@ -826,9 +917,18 @@ mappedReportData.forEach((reportItem) => {
       }
 
       await updateReportById(currentLab.id, reportId.toString(), generatedReportData);
+      if (isRadiologyReport) {
+        try {
+          await radiology.save(getRadiologyReportJson());
+        } catch (radiologyError) {
+          toast.error(radiologyError instanceof Error ? radiologyError.message : 'Failed to save the radiology report');
+        }
+      }
       refreshReports();
       setShowModal(false);
       toast.success('Report updated successfully');
+      // Edited report: send the updated version on WhatsApp if the bill is fully paid
+      requestWhatsAppReport(editPatient.visitId, 'report-edited', reportId);
     } catch (error) {
       toast.error('Failed to update report');
     } finally {
@@ -974,12 +1074,12 @@ mappedReportData.forEach((reportItem) => {
           {/* Test Header Card */}
           <div className="rounded-xl border border-pneutral-200 bg-white px-4 py-3">
             <h3 className="text-label-l4 font-medium text-pneutral-900">
-              {selectedTest?.name} — {selectedTest?.category || 'Test'}
+              {selectedTest?.name} — {testCategory || 'Test'}
             </h3>
           </div>
 
           {/* Test Table Card */}
-          {hasNonDetailedReportParams && (
+          {hasNonDetailedReportParams && !isRadiologyReport && (
           <div className="overflow-hidden rounded-xl border border-pneutral-200 bg-white">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[750px]">
@@ -1085,7 +1185,7 @@ mappedReportData.forEach((reportItem) => {
                         className={`border-b border-pneutral-200 last:border-0 ${getRowBackground(status)}`}
                       >
                         <td className="px-4 py-3 text-p3 text-pneutral-900">
-                          {point.testDescription || `Parameter ${index + 1}`}
+                          {getPointLabel(point) || `Parameter ${index + 1}`}
                           {isAutoCalculated && (
                             <span className="ml-2 text-xs text-blue-500 bg-blue-50 px-2 py-0.5 rounded-full">
                               Auto-calc
@@ -1207,10 +1307,12 @@ mappedReportData.forEach((reportItem) => {
           )}
 
           {/* Detailed Report Editor (table-based report sections, e.g. Complete Urine Analysis) */}
+          {isRadiologyReport && detailedReportPoint && <RadiologyReportPanel state={radiology} />}
           {detailedReportPoint && (
             <div className="rounded-xl border border-pneutral-200 bg-white p-4">
               <DetailedReportEditor
                 point={detailedReportPoint}
+                showFormatLibrary={isRadiologyReport}
                 onReportJsonChange={(reportJson) => {
                   setReferencePoints(prev => ({
                     ...prev,
