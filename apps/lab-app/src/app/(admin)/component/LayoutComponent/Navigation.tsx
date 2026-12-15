@@ -4,7 +4,7 @@ import { CogIcon,
    HomeIcon,
     // ShoppingCartIcon,
     UserGroupIcon, UsersIcon } from "@heroicons/react/24/outline";
-import { ClipboardListIcon, FlaskConical, UserIcon } from "lucide-react";
+import { ClipboardListIcon, FlaskConical, ListChecks, UserIcon } from "lucide-react";
 import { FaPeriscope } from "react-icons/fa";
 import { FaUserDoctor } from "react-icons/fa6";
 import { PiPackageFill } from "react-icons/pi";
@@ -62,7 +62,8 @@ const baseNavigation: BaseNavigationItem[] = [
     name: "Lab Management",
     icon: FlaskConical,
     children: [
-      { name: "Tests", href: "/dashboard/test", icon: ClipboardListIcon, allowedRoles: ["SUPERADMIN", "ADMIN", "TECHNICIAN", "DESKROLE"] },
+      { name: "Tests", href: "/dashboard/test", icon: ClipboardListIcon, allowedRoles: ["SUPERADMIN", "ADMIN", "TECHNICIAN"] },
+      { name: "Test Price List", href: "/dashboard/test-list", icon: ListChecks, allowedRoles: ["SUPERADMIN", "ADMIN", "TECHNICIAN", "DESKROLE"] },
       { name: "Doctors", href: "/dashboard/doctor", icon: FaUserDoctor },
       { name: "Sample List", href: "/dashboard/sample/add", icon: FaPeriscope },
       { name: "Parameter List", href: "/dashboard/parameter", icon: ClipboardListIcon, allowedRoles: ["SUPERADMIN", "ADMIN", "TECHNICIAN"] },

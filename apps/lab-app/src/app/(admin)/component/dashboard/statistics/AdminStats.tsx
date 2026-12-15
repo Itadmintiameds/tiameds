@@ -295,7 +295,7 @@ const buildGridReportCsv = (rows: GridReportRow[]): string => {
     "Doctor Name",
     "Test Names",
     "Visit Type",
-    "Visit Status",
+    "Report Status",
     "Billing Code",
     "Billing Date",
     "Payment Status",
@@ -2403,7 +2403,7 @@ const AdminStats = () => {
                 <th className="px-4 py-4 text-left text-label-l3 font-semibold text-pneutral-900">Doctor</th>
                 <th className="px-4 py-4 text-left text-label-l3 font-semibold text-pneutral-900">Test Names</th>
                 <th className="px-4 py-4 text-left text-label-l3 font-semibold text-pneutral-900">Visit Type</th>
-                <th className="px-4 py-4 text-left text-label-l3 font-semibold text-pneutral-900">Visit Status</th>
+                <th className="px-4 py-4 text-left text-label-l3 font-semibold text-pneutral-900">Report Status</th>
                 <th className="px-4 py-4 text-left text-label-l3 font-semibold text-pneutral-900">Billing Code</th>
                 <th className="px-4 py-4 text-left text-label-l3 font-semibold text-pneutral-900">Billing Date</th>
                 <th className="px-4 py-4 text-left text-label-l3 font-semibold text-pneutral-900">Payment Status</th>

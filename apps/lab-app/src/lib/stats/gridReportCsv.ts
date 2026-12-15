@@ -39,6 +39,9 @@ export function createGridCsvTransform(): TransformStream<Uint8Array, Uint8Array
 
     if (!header) {
       header = fields.map((name) => name.trim());
+      fields.forEach((name, i) => {
+        if (name.trim().toLowerCase() === "visit status") fields[i] = "Report Status";
+      });
       keep = header.map((name) => !DROPPED_COLUMNS.has(name));
       doctorIndex = header.indexOf(DOCTOR_COLUMN);
     } else if (doctorIndex >= 0 && ["", "null"].includes((fields[doctorIndex] ?? "").trim())) {
