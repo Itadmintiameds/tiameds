@@ -58,6 +58,7 @@ interface Patient {
   }>;
   packageIds: number[];
   dateOfBirth?: string;
+  age?: string;
   testResult?: TestResult[];
   doctorName?: string;
   visitType?: string;
@@ -201,6 +202,7 @@ const CollectionTable: React.FC<CollectionTableProps> = ({
           tests: visitTests,
           packageIds: visit.packageIds,
           dateOfBirth: visit.dateOfBirth,
+          age: visit.age,
           testResult: visit.testResult as TestResult[] | undefined,
           doctorName: visit.doctorName ?? '',
           visitType: visit.visitType ?? '',
