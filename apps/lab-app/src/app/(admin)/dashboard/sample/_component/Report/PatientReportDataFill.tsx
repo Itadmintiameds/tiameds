@@ -411,7 +411,11 @@ const PatientReportDataFill: React.FC<PatientReportDataFillProps> = ({
         return u === 'MONTHS' ? value : value * 12;
       };
 
-      const ageFilteredPoints = genderFilteredPoints.filter((point) => {
+      // Without a date of birth the patient's age is unknown. Don't treat that as age 0
+      // (it would hide every age-restricted parameter), so skip age filtering entirely.
+      const hasKnownAge = Boolean(selectedPatient.dateOfBirth);
+
+      const ageFilteredPoints = !hasKnownAge ? genderFilteredPoints : genderFilteredPoints.filter((point) => {
         const minMonths = toMonths(point.ageMin, point.minAgeUnit);
         const maxMonths = point.ageMax === null || point.ageMax === undefined
           ? Number.MAX_SAFE_INTEGER
