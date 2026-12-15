@@ -9,7 +9,7 @@ import { useLabs } from '@/context/LabContext';
 import { TestList, TestReferancePoint } from '@/types/test/testlist';
 import { getTestReferanceRangeByTestName } from '@/../services/testService';
 import { createReportWithTestResult } from '@/../services/reportServices';
-import { calculateAgeObject } from '@/utils/ageUtils';
+import { calculateAgeObject, formatAgeForDisplay, parseAgeString } from '@/utils/ageUtils';
 import {
   isRadiologyTest as isRadiologyTestName,
   createRadiologyReportPoint,
@@ -39,9 +39,29 @@ export interface Patient {
   testIds: number[];
   packageIds: number[];
   dateOfBirth?: string;
-  doctorName?: string; 
+  age?: string;
+  doctorName?: string;
   visitType?: string;
 }
+
+// Patient age as years/months/days. Uses the date of birth when present, otherwise the age
+// string entered at registration (e.g. "62", "62 years", "6 months"). Returns null if unknown.
+const getPatientAge = (patient: Pick<Patient, 'dateOfBirth' | 'age'>) => {
+  if (patient.dateOfBirth) return calculateAgeObject(patient.dateOfBirth);
+
+  const raw = patient.age?.trim();
+  if (!raw || raw === 'null') return null;
+
+  const parsed = parseAgeString(raw);
+  const years = parseInt(parsed.years, 10) || 0;
+  const months = parseInt(parsed.months, 10) || 0;
+  const days = parseInt(parsed.days, 10) || 0;
+  if (years || months || days) return { years, months, days };
+
+  // A bare number means years
+  const bare = Number(raw);
+  return Number.isFinite(bare) && bare >= 0 ? { years: Math.floor(bare), months: 0, days: 0 } : null;
+};
 
 interface ReportData {
   visit_id: string;
@@ -397,7 +417,8 @@ const PatientReportDataFill: React.FC<PatientReportDataFillProps> = ({
           pointGender === '';
       });
 
-      const ageObj = selectedPatient.dateOfBirth ? calculateAgeObject(selectedPatient.dateOfBirth) : { years: 0, months: 0, days: 0 };
+      const knownAge = getPatientAge(selectedPatient);
+      const ageObj = knownAge ?? { years: 0, months: 0, days: 0 };
       const patientAgeMonths = (ageObj.years || 0) * 12 + (ageObj.months || 0);
 
       const toMonths = (value: number | null | undefined, unit: string | null | undefined): number => {
@@ -411,7 +432,11 @@ const PatientReportDataFill: React.FC<PatientReportDataFillProps> = ({
         return u === 'MONTHS' ? value : value * 12;
       };
 
-      const ageFilteredPoints = genderFilteredPoints.filter((point) => {
+      // If neither a date of birth nor a usable age is available, the age is unknown. Don't treat
+      // that as age 0 (it would hide every age-restricted parameter), so skip age filtering.
+      const hasKnownAge = knownAge !== null;
+
+      const ageFilteredPoints = !hasKnownAge ? genderFilteredPoints : genderFilteredPoints.filter((point) => {
         const minMonths = toMonths(point.ageMin, point.minAgeUnit);
         const maxMonths = point.ageMax === null || point.ageMax === undefined
           ? Number.MAX_SAFE_INTEGER
@@ -430,7 +455,7 @@ const PatientReportDataFill: React.FC<PatientReportDataFillProps> = ({
     });
 
     return filteredData;
-  }, [selectedPatient.dateOfBirth, selectedPatient.gender]);
+  }, [selectedPatient.dateOfBirth, selectedPatient.age, selectedPatient.gender]);
 
   const fetchReferenceData = useCallback(async () => {
     if (!selectedTest || !currentLab) {
@@ -1226,7 +1251,7 @@ else if (hasApiDropdown || ["DROPDOWN", "DROPDOWN-POSITIVE/NEGATIVE", "DROPDOWN-
               />
               <InfoRow
                 label="Age / Gender"
-                value={`${selectedPatient.dateOfBirth ? `${calculateAgeObject(selectedPatient.dateOfBirth).years} Yrs, ` : ''}${selectedPatient.gender || 'N/A'}`}
+                value={`${selectedPatient.dateOfBirth || selectedPatient.age ? `${formatAgeForDisplay(selectedPatient.dateOfBirth, selectedPatient.age)}, ` : ''}${selectedPatient.gender || 'N/A'}`}
               />
               <InfoRow
                 label="Doctor"

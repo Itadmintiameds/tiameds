@@ -61,6 +61,7 @@ export interface VisitSampleList {
     }>;
     packageIds: number[];
     dateOfBirth?: string;
+    age?: string; // Age entered at registration; used when dateOfBirth is missing
     testResult?: TestResult[]; // Add testResult array
     doctorName?: string;
     visitType?: string;
