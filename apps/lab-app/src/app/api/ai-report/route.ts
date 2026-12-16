@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import OpenAI from "openai";
 import { z } from "zod";
 import { buildLabReportPrompt, type BuildLabReportPromptInput } from "@/lib/ai/labReportPrompt";
+import { selectEarlierHistory, stripComparisonLanguage } from "@/lib/ai/aiHistoryGuard";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -17,7 +18,7 @@ const aiInsightsSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as Partial<BuildLabReportPromptInput>;
+    const body = (await req.json()) as Partial<BuildLabReportPromptInput> & { currentVisitId?: unknown };
 
     if (!body.patient || !Array.isArray(body.testFindings)) {
       return NextResponse.json({ message: "patient and testFindings are required" }, { status: 400 });
@@ -29,10 +30,14 @@ export async function POST(req: NextRequest) {
     }
 
     const client = new OpenAI({ apiKey });
+    // Second lock, independent of the client: only visits strictly before the one being
+    // reported on may reach the model. Without it a report is handed to the model as its
+    // own "prior test" and a first-time patient gets "values unchanged vs prior test".
+    const history = selectEarlierHistory(body.history, body.currentVisitId);
     const messages = buildLabReportPrompt({
       patient: body.patient,
       testFindings: body.testFindings,
-      history: body.history || [],
+      history,
     });
 
     const model = process.env.AI_MODEL || "gpt-5.6-terra";
@@ -53,6 +58,19 @@ export async function POST(req: NextRequest) {
     }
 
     const parsed = aiInsightsSchema.parse(JSON.parse(raw));
+
+    // Safety net: with no earlier results there is nothing to compare with, so a bullet
+    // that still talks about an earlier test is a false claim. Drop it before it is shown
+    // or stored (the observation is saved once per visit and reprinted unchanged forever).
+    // Only the field names and matched words are logged, never the patient's text.
+    if (history.length === 0) {
+      const { insights, removed } = stripComparisonLanguage(parsed);
+      if (removed.length > 0) {
+        console.warn("[ai-report] removed comparison wording for a patient with no earlier results", removed);
+      }
+      return NextResponse.json(insights, { status: 200 });
+    }
+
     return NextResponse.json(parsed, { status: 200 });
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : "Unknown error";
