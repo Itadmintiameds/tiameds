@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell($ppt = Test-Path \"C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\Office16\\\\POWERPNT.EXE\"; $ppt86 = Test-Path \"C:\\\\Program Files \\(x86\\)\\\\Microsoft Office\\\\root\\\\Office16\\\\POWERPNT.EXE\"; \"PowerPoint x64: $ppt  x86: $ppt86\"; Get-Command soffice -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source; try { $o = New-Object -ComObject PowerPoint.Application; \"COM ok \" + $o.Version; $o.Quit\\(\\) } catch { \"No PowerPoint COM: \" + $_.Exception.Message.Substring\\(0,80\\) }; python -m pip install python-pptx lxml defusedxml Pillow 2>&1 | Select-Object -Last 2)",
+      "PowerShell($sp = \"C:\\\\Users\\\\Yashraj Vijayan\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\3e42a4316fea3fca\\\\314905eb-11cc-4865-94f8-d58c20684750\\\\scratchpad\\\\deck\"; $out = Join-Path $sp \"render\"; if \\(Test-Path $out\\) { Remove-Item $out -Recurse -Force }; New-Item -ItemType Directory $out | Out-Null; $app = New-Object -ComObject PowerPoint.Application; try { $pres = $app.Presentations.Open\\(\\(Join-Path $sp \"AI_LAB_MODULE_EXPLAINED.pptx\"\\), $true, $false, $false\\); $pres.Export\\($out, \"PNG\", 1600, 900\\); $pres.Close\\(\\) } finally { $app.Quit\\(\\) }; Get-ChildItem $out | Select-Object -ExpandProperty Name)",
+      "PowerShell(Start-Sleep -Seconds 2; $sp = \"C:\\\\Users\\\\Yashraj Vijayan\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\3e42a4316fea3fca\\\\314905eb-11cc-4865-94f8-d58c20684750\\\\scratchpad\\\\deck\"; $out = Join-Path $sp \"render\"; if \\(Test-Path $out\\) { Remove-Item $out -Recurse -Force }; New-Item -ItemType Directory $out | Out-Null; $app = New-Object -ComObject PowerPoint.Application; try { $pres = $app.Presentations.Open\\(\\(Join-Path $sp \"AI_LAB_MODULE_EXPLAINED.pptx\"\\), $true, $false, $false\\); $pres.Export\\($out, \"PNG\", 1600, 900\\); $pres.Close\\(\\) } finally { $app.Quit\\(\\) }; \\(Get-ChildItem $out\\).Count)",
+      "Bash(node \"C:/Users/YASHRA~1/AppData/Local/Temp/claude/s/192308467810/scratchpad/repro-prompt.mjs\" \"file:///c:/Tiameds%20Projects/tiameds/apps/lab-app/src/lib/ai/labReportPrompt.ts\")",
+      "Bash(npm run *)",
+      "mcp__claude-vscode__getDiagnostics",
+      "Bash(grep -v -E '^\\\\s*$')",
+      "Bash(grep -v '^--$')",
+      "Bash(node \"C:/Users/Yashraj Vijayan/AppData/Local/Temp/claude/s/192308467810/scratchpad/e2e-route-check.mjs\")"
+    ]
+  }
+}

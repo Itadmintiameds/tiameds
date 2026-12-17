@@ -1313,12 +1313,38 @@ const CommonReportView2 = ({
         };
     }, [healthSnapshot, reportsData]);
 
-    // Flattens the patient's Health Snapshot (test-by-test visit history) into the
-    // shape the AI prompt expects, so it can reason about trends vs. the current report.
+    // The visit this report belongs to. The AI may only compare against visits strictly
+    // BEFORE it. visibleSnapshot deliberately includes this visit (the sparklines need
+    // today's point as their last dot), so handing that to the model as "earlier
+    // history" made a first-time patient's report its own prior test -- and the AI wrote
+    // "values unchanged compared with prior test". Unknown visit -> no history at all,
+    // because a missing comparison is harmless and an invented one is not.
+    const aiHistoryCutoffVisitId = useMemo<number | null>(() => {
+        const reportVisitIds = reportsData
+            .map((r) => r.visitId)
+            .filter((id): id is number => typeof id === "number" && Number.isFinite(id));
+        if (reportVisitIds.length > 0) return Math.max(...reportVisitIds);
+        if (typeof patientData?.visitId === "number" && Number.isFinite(patientData.visitId)) {
+            return patientData.visitId;
+        }
+        return null;
+    }, [reportsData, patientData?.visitId]);
+
+    // Flattens the patient's EARLIER visits from the Health Snapshot (test-by-test visit
+    // history) into the shape the AI prompt expects, so it can reason about trends vs. the
+    // current report. Empty for a patient with no earlier results for these tests.
     const aiHistoryPoints = useMemo<AiHistoryPoint[]>(() => {
-        if (!visibleSnapshot) return [];
+        if (!visibleSnapshot || aiHistoryCutoffVisitId == null) return [];
         const points: AiHistoryPoint[] = [];
-        visibleSnapshot.tests.forEach((test) => {
+        visibleSnapshot.tests.forEach((snapshotTest) => {
+            // Cut to earlier visits BEFORE the dedupe inside getSnapshotParameterSeries:
+            // it collapses same-day/same-value rows keeping the latest, which could
+            // otherwise swallow a genuine earlier visit in favour of today's.
+            const earlierResults = (snapshotTest.results || []).filter(
+                (r) => typeof r.visitId === "number" && r.visitId < aiHistoryCutoffVisitId
+            );
+            if (earlierResults.length === 0) return;
+            const test = { ...snapshotTest, results: earlierResults };
             // Same dedupe+pivot as the sparklines (getSnapshotParameterSeries), so the AI
             // gets one history point per parameter per visit -- not just whichever single
             // value the snapshot API mirrors onto the visit-level field -- and never
@@ -1329,6 +1355,7 @@ const CommonReportView2 = ({
                         testName: test.testName,
                         parameter: param.label,
                         visitDate: result.visitDate,
+                        visitId: result.visitId,
                         value: result.enteredValue,
                         unit: result.unit,
                         normalRange: result.referenceRange,
@@ -1337,7 +1364,7 @@ const CommonReportView2 = ({
             });
         });
         return points;
-    }, [visibleSnapshot]);
+    }, [visibleSnapshot, aiHistoryCutoffVisitId]);
 
     // Fetch the patient's Health Snapshot (test history across visits) whenever the report is viewed.
     useEffect(() => {
@@ -1441,6 +1468,9 @@ const CommonReportView2 = ({
                     },
                     testFindings: aiTestFindings,
                     history: aiHistoryPoints,
+                    // The server re-checks history against this and drops anything that is
+                    // not strictly earlier -- see selectEarlierHistory.
+                    currentVisitId: aiHistoryCutoffVisitId,
                 }),
             });
             if (!response.ok) {
@@ -1479,7 +1509,7 @@ const CommonReportView2 = ({
         return () => {
             cancelled = true;
         };
-    }, [showAiInsights, storedInsights, healthSnapshotFetched, aiTestFindings, aiHistoryPoints, contentHash, currentLab?.id, observationVisitId, patientData?.patientname, patientData?.dateOfBirth, patientData?.gender]);
+    }, [showAiInsights, storedInsights, healthSnapshotFetched, aiTestFindings, aiHistoryPoints, aiHistoryCutoffVisitId, contentHash, currentLab?.id, observationVisitId, patientData?.patientname, patientData?.dateOfBirth, patientData?.gender]);
 
     const getFindingBadge = (finding: ClinicalFinding) => {
         const directionLabel = finding.direction === "high" ? "HIGH" : "LOW";
