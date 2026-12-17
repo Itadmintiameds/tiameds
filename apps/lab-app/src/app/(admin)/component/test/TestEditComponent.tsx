@@ -6,6 +6,7 @@ import React from 'react';
 import { FaTag, FaVial, FaTimes } from 'react-icons/fa';
 import { toast } from 'react-toastify';
 import Loader from '../common/Loader';
+import TatInput from './TatInput';
 
 interface TestEditComponentProps {
     updateList: boolean;
@@ -21,13 +22,20 @@ const TestEditComponent = ({ updateList, setUpdateList, closeModal, test }: Test
         category: test?.category || '',
         name: test?.name || '',
         price: test?.price?.toString() || undefined, // Store as string
+        testNameAbbr: test?.testNameAbbr || '',
+        turnAroundSeconds: test?.turnAroundSeconds as number | undefined,
     });
     const { currentLab } = useLabs();
 
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const { name, value } = e.target;
-        
-        if (name === 'price') {
+
+        if (name === 'testNameAbbr') {
+            // Short name: letters, numbers, spaces and hyphens (max 50, matches backend column)
+            if (/^[a-zA-Z0-9\s\-]*$/.test(value) && value.length <= 50) {
+                setFormData((prev) => ({ ...prev, testNameAbbr: value.toUpperCase() }));
+            }
+        } else if (name === 'price') {
             // Only allow numbers with max 2 digits after decimal
             if (value === '' || /^\d+(\.\d{0,2})?$/.test(value)) {
                 setFormData((prev) => ({
@@ -66,14 +74,16 @@ const TestEditComponent = ({ updateList, setUpdateList, closeModal, test }: Test
             toast.error('Price must be a valid positive number');
             return;
         }
-        
+
         if (currentLab) {
             setIsLoading(true);
             const updatedData = {
                 ...formData,
                 category: test?.category ?? cleanedCategory,
-                name: test?.name ?? cleanedName,
-                price: Number(formData.price) || 0 // Convert string to number when submitting
+                name: cleanedName,
+                price: Number(formData.price) || 0, // Convert string to number when submitting
+                testNameAbbr: formData.testNameAbbr.trim().replace(/\s+/g, ' '),
+                turnAroundSeconds: formData.turnAroundSeconds, // undefined clears the TAT
             };
             updateTest(currentLab.id.toString(), test?.id.toString() || '', updatedData)
                 .then((held) => {
@@ -133,12 +143,42 @@ const TestEditComponent = ({ updateList, setUpdateList, closeModal, test }: Test
                                 name="name"
                                 value={formData.name}
                                 onChange={handleInputChange}
-                                className="w-full rounded-lg border border-pneutral-200 pl-9 pr-4 py-2 text-p3 bg-pneutral-100 text-pneutral-500 cursor-not-allowed"
+                                className="w-full rounded-lg border border-pneutral-200 pl-9 pr-4 py-2 text-p3 focus:border-secondary-500 focus:outline-none focus:ring-1 focus:ring-secondary-500 bg-white"
                                 placeholder="Enter test name"
-                                readOnly
-                                disabled
+                                required
                             />
                         </div>
+                    </div>
+
+                    {/* Short Name Input */}
+                    <div>
+                        <label htmlFor="testNameAbbr" className="block text-p3 font-medium text-pneutral-900 mb-1.5">
+                            Short Name
+                        </label>
+                        <div className="relative">
+                            <FaVial className="absolute top-1/2 -translate-y-1/2 left-3 text-pneutral-400" size={14} />
+                            <input
+                                id="testNameAbbr"
+                                type="text"
+                                name="testNameAbbr"
+                                value={formData.testNameAbbr}
+                                onChange={handleInputChange}
+                                className="w-full rounded-lg border border-pneutral-200 pl-9 pr-4 py-2 text-p3 focus:border-secondary-500 focus:outline-none focus:ring-1 focus:ring-secondary-500 bg-white"
+                                placeholder="Enter short name (e.g. CBC)"
+                            />
+                        </div>
+                    </div>
+
+                    {/* TAT Input */}
+                    <div>
+                        <label htmlFor="tat-hours" className="block text-p3 font-medium text-pneutral-900 mb-1.5">
+                            TAT (Turn Around Time)
+                        </label>
+                        <TatInput
+                            idPrefix="tat"
+                            initialSeconds={test?.turnAroundSeconds}
+                            onChange={(seconds) => setFormData((prev) => ({ ...prev, turnAroundSeconds: seconds }))}
+                        />
                     </div>
                 </div>
 

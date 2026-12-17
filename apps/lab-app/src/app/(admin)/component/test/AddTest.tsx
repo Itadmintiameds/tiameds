@@ -9,6 +9,7 @@ import { toast } from 'react-toastify';
 import { z } from 'zod';
 import { Plus } from 'lucide-react';
 import Loader from '../common/Loader';
+import TatInput from './TatInput';
 
 interface AddTestProps {
   closeModal: () => void;
@@ -22,13 +23,22 @@ const AddTest = ({ closeModal, updateList, setUpdateList }: AddTestProps) => {
     category: '',
     name: '',
     price: undefined as string | undefined,
+    testNameAbbr: '',
+    turnAroundSeconds: undefined as number | undefined,
   });
+  // Bumped after a successful add so the (uncontrolled) TAT boxes reset too
+  const [tatResetKey, setTatResetKey] = useState(0);
   const { currentLab } = useLabs();
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
-    
-    if (name === 'price') {
+
+    if (name === 'testNameAbbr') {
+      // Short name: letters, numbers, spaces and hyphens (max 50, matches backend column)
+      if (/^[a-zA-Z0-9\s\-]*$/.test(value) && value.length <= 50) {
+        setFormData((prev) => ({ ...prev, testNameAbbr: value.toUpperCase() }));
+      }
+    } else if (name === 'price') {
       // Only allow numbers with max 2 digits after decimal
       if (value === '' || /^\d+(\.\d{0,2})?$/.test(value)) {
         setFormData((prev) => ({
@@ -74,7 +84,7 @@ const AddTest = ({ closeModal, updateList, setUpdateList }: AddTestProps) => {
       toast.error('Price must be a valid positive number');
       return;
     }
-    
+
     try {
       const dataForValidation = {
         ...formData,
@@ -85,6 +95,8 @@ const AddTest = ({ closeModal, updateList, setUpdateList }: AddTestProps) => {
         category: cleanedCategory,
         name: cleanedName,
         price: Number(formData.price) || 0,
+        testNameAbbr: formData.testNameAbbr.trim().replace(/\s+/g, ' '),
+        turnAroundSeconds: formData.turnAroundSeconds,
         id: 0,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -96,12 +108,14 @@ const AddTest = ({ closeModal, updateList, setUpdateList }: AddTestProps) => {
         setIsLoading(false);
         if (held) toast.info('Sent for approval. The test is added once it is approved.', { autoClose: 3000 });
         else toast.success('Test added successfully!', { autoClose: 2000 });
-        setFormData({ category: '', name: '', price: undefined });
+        setFormData({ category: '', name: '', price: undefined, testNameAbbr: '', turnAroundSeconds: undefined });
+        setTatResetKey((k) => k + 1);
         closeModal();
       } else {
         toast.error('Current lab is not selected.');
       }
     } catch (err) {
+      setIsLoading(false);
       if (err instanceof z.ZodError) {
         toast.error(err.errors[0].message);
       } else {
@@ -159,6 +173,37 @@ const AddTest = ({ closeModal, updateList, setUpdateList }: AddTestProps) => {
               />
             </div>
           </div>
+
+          {/* Short Name Input */}
+          <div>
+            <label htmlFor="testNameAbbr" className="block text-p3 font-medium text-pneutral-900 mb-1.5">
+              Short Name
+            </label>
+            <div className="relative">
+              <FaVial className="absolute top-1/2 -translate-y-1/2 left-3 text-pneutral-400" size={14} />
+              <input
+                id="testNameAbbr"
+                type="text"
+                name="testNameAbbr"
+                value={formData.testNameAbbr}
+                onChange={handleInputChange}
+                className="w-full rounded-lg border border-pneutral-200 pl-9 pr-4 py-2 text-p3 focus:border-secondary-500 focus:outline-none focus:ring-1 focus:ring-secondary-500 bg-white"
+                placeholder="Enter short name (e.g. CBC)"
+              />
+            </div>
+          </div>
+
+          {/* TAT Input */}
+          <div>
+            <label htmlFor="tat-hours" className="block text-p3 font-medium text-pneutral-900 mb-1.5">
+              TAT (Turn Around Time)
+            </label>
+            <TatInput
+              key={tatResetKey}
+              idPrefix="tat"
+              onChange={(seconds) => setFormData((prev) => ({ ...prev, turnAroundSeconds: seconds }))}
+            />
+          </div>
         </div>
 
         {/* Pricing Information Section */}
@@ -167,7 +212,7 @@ const AddTest = ({ closeModal, updateList, setUpdateList }: AddTestProps) => {
             <FaTag className="text-success-800" size={16} />
             Pricing Information
           </h4>
-          
+
           {/* Price Input */}
           <div>
             <label htmlFor="price" className="block text-p3 font-medium text-pneutral-900 mb-1.5">

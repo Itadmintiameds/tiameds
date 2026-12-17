@@ -16,6 +16,7 @@ import NewCommonTable from '@/app/(admin)/dashboard/newcommoncomponent/NewCommon
 import NewModal from '@/app/(admin)/dashboard/newcommoncomponent/NewModal';
 import AddTest from './AddTest';
 import TestEditComponent from './TestEditComponent';
+import { formatTatSeconds } from './tatFormat';
 import useAuthStore from '@/context/userStore';
 
 const PAGE_SIZE = 10;
@@ -218,6 +219,13 @@ const TestLists = () => {
       ),
     },
     {
+      header: "Short Name",
+      accessor: "testNameAbbr",
+      render: (row: TestList) => (
+        <p className="text-p3 text-pneutral-900">{row.testNameAbbr || '-'}</p>
+      ),
+    },
+    {
       header: "Category",
       accessor: "category",
       render: (row: TestList) => (
@@ -233,6 +241,13 @@ const TestLists = () => {
         <p className="font-semibold text-p3 text-success-900">
           ₹{row.price.toFixed(2)}
         </p>
+      ),
+    },
+    {
+      header: "TAT",
+      accessor: "turnAroundSeconds",
+      render: (row: TestList) => (
+        <p className="text-p3 text-pneutral-900">{formatTatSeconds(row.turnAroundSeconds) || '-'}</p>
       ),
     },
     {

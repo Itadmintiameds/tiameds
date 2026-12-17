@@ -345,7 +345,8 @@ const EditPatientDetails = ({ setEditPatientDetailsModal, editPatientDetails, se
   const filteredTests = tests.filter(
     (test) =>
       (!selectedCategory || test.category === selectedCategory) &&
-      isTestMatchingSearch(test.name, searchTestTerm)
+      (isTestMatchingSearch(test.name, searchTestTerm) ||
+        (!!test.testNameAbbr && isTestMatchingSearch(test.testNameAbbr, searchTestTerm)))
   );
 
   const handleTestSelection = (test: TestList) => {

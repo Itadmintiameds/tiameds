@@ -201,7 +201,8 @@ const AddPatient = () => {
     (test) =>
       (!selectedCategory || test.category === selectedCategory) &&
       (!searchTestTerm ||
-        test.name.toLowerCase().includes(searchTestTerm.toLowerCase()))
+        test.name.toLowerCase().includes(searchTestTerm.toLowerCase()) ||
+        (test.testNameAbbr ?? '').toLowerCase().includes(searchTestTerm.toLowerCase()))
   );
 
   const handleTestSelection = (test: TestList) => {

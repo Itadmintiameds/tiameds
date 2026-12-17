@@ -280,13 +280,26 @@ const CollectedSample = ({ onDataUpdate, onDateFilterChange, refreshTrigger,
       ),
     },
     {
-      header: "Report Status",
-      accessor: "status",
-      render: () => (
-        <span className="inline-flex rounded-full bg-info-400 px-5 py-1 text-p2 font-medium text-info-50">
-          Sample Collected
-        </span>
-      ),
+      header: "Collected Samples",
+      accessor: "sampleNames",
+      render: (row: CollectedPatient) => {
+        const names = (row.sampleNames ?? []).filter(Boolean);
+        if (names.length === 0) {
+          return <span className="text-p3 text-pneutral-500">-</span>;
+        }
+        return (
+          <div className="flex max-w-[220px] flex-wrap gap-1.5">
+            {names.map((name, index) => (
+              <span
+                key={`${name}-${index}`}
+                className="inline-flex rounded-full bg-info-50 px-3 py-1 text-p2 font-medium text-info-700"
+              >
+                {name}
+              </span>
+            ))}
+          </div>
+        );
+      },
     },
     {
       header: "Tests/Package",

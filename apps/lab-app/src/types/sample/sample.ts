@@ -65,6 +65,7 @@ export interface VisitSampleList {
     testResult?: TestResult[]; // Add testResult array
     doctorName?: string;
     visitType?: string;
+    sampleCollectedAt?: string; // ISO timestamp of the latest sample collection (starts the TAT clock)
 }
 
 // export interface PatientData {

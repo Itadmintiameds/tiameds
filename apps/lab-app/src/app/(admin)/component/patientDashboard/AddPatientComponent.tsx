@@ -305,7 +305,14 @@ const AddPatientComponent = ({ setAddPatientModal, setAddUpdatePatientListVist, 
 
   const filteredTests = tests
     .filter((test) => !selectedCategory || test.category === selectedCategory)
-    .map((test) => ({ test, score: fuzzyScore(test.name, searchTestTerm) }))
+    .map((test) => ({
+      test,
+      // Match on the test name or its short name, whichever scores better
+      score: Math.max(
+        fuzzyScore(test.name, searchTestTerm),
+        test.testNameAbbr ? fuzzyScore(test.testNameAbbr, searchTestTerm) : 0
+      ),
+    }))
     .filter(({ score }) => score > 0)
     .sort((a, b) => b.score - a.score)
     .map(({ test }) => test);

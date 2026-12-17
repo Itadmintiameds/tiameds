@@ -322,7 +322,7 @@ const PatientTestPackage: React.FC<PatientTestPackageProps> = ({
                 ref={testSearchRef}
                 type="text"
                 className="border border-gray-200 rounded-xl pl-8 pr-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-purple-400 w-44"
-                placeholder="Search tests..."
+                placeholder="Search by name or short name..."
                 value={searchTestTerm}
                 onChange={handleTestSearch}
                 onKeyDown={handleTestSearchKeyDown}
@@ -340,6 +340,7 @@ const PatientTestPackage: React.FC<PatientTestPackageProps> = ({
                   <th className="w-10 px-4 py-3"></th>
                   <th className="px-3 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Code</th>
                   <th className="px-3 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Test Name</th>
+                  <th className="px-3 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Short Name</th>
                   <th className="px-3 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Category</th>
                   <th className="px-3 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wide">Price</th>
                 </tr>
@@ -366,6 +367,7 @@ const PatientTestPackage: React.FC<PatientTestPackageProps> = ({
                       </td>
                       <td className="px-3 py-3 text-xs font-mono text-gray-400">{test.testCode || `T${String(test.id).padStart(3, '0')}`}</td>
                       <td className="px-3 py-3 text-sm font-medium text-gray-800">{test.name}</td>
+                      <td className="px-3 py-3 text-xs font-medium text-gray-600">{test.testNameAbbr || '-'}</td>
                       <td className="px-3 py-3">
                         <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-100">
                           {test.category}

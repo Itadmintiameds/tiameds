@@ -4,6 +4,8 @@ export interface TestList {
   name: string;
   price: number;
   category: string;
+  testNameAbbr?: string;
+  turnAroundSeconds?: number; // TAT in seconds, shown to users as HH:MM:SS
   discountAmount?: number;
   discountPercent?: number;
   discountedPrice?: number;
@@ -13,6 +15,8 @@ export interface TestForm {
     category: string;
     name: string;
     price?: number;
+    testNameAbbr?: string;
+    turnAroundSeconds?: number;
 }
 
 export interface TestReferancePoint {

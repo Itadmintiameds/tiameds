@@ -92,6 +92,7 @@ const PatientTestPackage: React.FC<PatientTestPackageProps> = ({
                 <tr className="bg-gray-100">
                   <th className="border p-2 text-left">Select</th>
                   <th className="border p-2 text-left">Name</th>
+                  <th className="border p-2 text-left">Short Name</th>
                   <th className="border p-2 text-left">Category</th>
                   <th className="border p-2 text-left">Price</th>
                 </tr>
@@ -108,6 +109,7 @@ const PatientTestPackage: React.FC<PatientTestPackageProps> = ({
                       />
                     </td>
                     <td className="border p-2">{test.name}</td>
+                    <td className="border p-2">{test.testNameAbbr || '-'}</td>
                     <td className="border p-2">{test.category}</td>
                                            <td className="border p-2">₹{isNaN(Number(test.price)) ? 'N/A' : Number(test.price).toFixed(2)}</td>
                   </tr>

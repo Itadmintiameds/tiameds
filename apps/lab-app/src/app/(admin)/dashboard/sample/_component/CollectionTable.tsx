@@ -25,6 +25,8 @@ import {
 } from '../../../../../../services/sampleServices';
 import UpdateSample from "./UpdateSample";
 import { TestResult } from '@/types/sample/sample';
+import { getTests } from '@/../services/testService';
+import TatCountdown, { TatOverdueFlag } from './TatCountdown';
 import PatientReportDataFill from './Report/PatientReportDataFill';
 import ViewReport from './Report/ViewReport';
 import Editreport from '@/app/(admin)/dashboard/sample/_component/Report/Editreport';
@@ -62,6 +64,7 @@ interface Patient {
   testResult?: TestResult[];
   doctorName?: string;
   visitType?: string;
+  sampleCollectedAt?: string;
 }
 
 type SortOption = 'patientName' | 'patientId';
@@ -91,6 +94,9 @@ const CollectionTable: React.FC<CollectionTableProps> = ({
   const [patientList, setPatientList] = useState<Patient[]>([]);
   const [filteredPatients, setFilteredPatients] = useState<Patient[]>([]);
   const [healthPackages, setHealthPackages] = useState<HealthPackage[]>([]);
+  const [testTatInfo, setTestTatInfo] = useState<
+    Record<number, { name: string; testNameAbbr?: string; turnAroundSeconds?: number }>
+  >({});
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState<DateFilterOption>('today');
   const [customStartDate, setCustomStartDate] = useState<Date | null>(null);
@@ -206,6 +212,7 @@ const CollectionTable: React.FC<CollectionTableProps> = ({
           testResult: visit.testResult as TestResult[] | undefined,
           doctorName: visit.doctorName ?? '',
           visitType: visit.visitType ?? '',
+          sampleCollectedAt: visit.sampleCollectedAt,
         };
       });
 
@@ -259,6 +266,29 @@ const CollectionTable: React.FC<CollectionTableProps> = ({
   useEffect(() => {
     fetchVisits();
   }, [currentLab, dateFilter, customStartDate, customEndDate, updateCollectionTable]);
+
+  // The visit payload only carries test id + name, so look each test's TAT / short name up
+  // from the lab's test list.
+  useEffect(() => {
+    if (!currentLab?.id) return;
+    let cancelled = false;
+    getTests(currentLab.id.toString())
+      .then((labTests) => {
+        if (cancelled) return;
+        const map: Record<number, { name: string; testNameAbbr?: string; turnAroundSeconds?: number }> = {};
+        (labTests ?? []).forEach((t) => {
+          map[t.id] = { name: t.name, testNameAbbr: t.testNameAbbr, turnAroundSeconds: t.turnAroundSeconds };
+        });
+        setTestTatInfo(map);
+      })
+      .catch(() => {
+        // TAT is supplementary; the table still works without it.
+        if (!cancelled) setTestTatInfo({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentLab?.id]);
 
   // Get test items for a patient
   const getPatientTestItems = (patient: Patient) => {
@@ -567,6 +597,12 @@ const CollectionTable: React.FC<CollectionTableProps> = ({
 
                               return (
                                 <div key={`${packageDetails.id}-${index}`} className="flex items-center gap-1 py-1">
+                                  {!isCompleted && (
+                                    <TatOverdueFlag
+                                      tatSeconds={testTatInfo[test.id]?.turnAroundSeconds}
+                                      startedAt={row.sampleCollectedAt}
+                                    />
+                                  )}
                                   <span className={`${statusColor} px-2 py-1 rounded-full text-p2 inline-block w-fit`}>
                                     {test.name}
                                   </span>
@@ -630,6 +666,12 @@ const CollectionTable: React.FC<CollectionTableProps> = ({
 
                   return (
                     <div key={test.id} className="flex items-center gap-1 py-1">
+                      {!isCompleted && (
+                        <TatOverdueFlag
+                          tatSeconds={testTatInfo[test.id]?.turnAroundSeconds}
+                          startedAt={row.sampleCollectedAt}
+                        />
+                      )}
                       <span className={`${statusColor} px-2 py-1 rounded-full text-p2 inline-block w-fit`}>
                         {test.name}
                       </span>
@@ -670,6 +712,39 @@ const CollectionTable: React.FC<CollectionTableProps> = ({
                 )}
               </div>
             )}
+          </div>
+        );
+      },
+    },
+    {
+      header: "TAT",
+      accessor: "tat",
+      render: (row: Patient) => {
+        // Every test on the visit (individual + package tests), minus the ones already reported.
+        const testIds = new Set<number>((row.tests ?? []).map((t) => t.id));
+        row.packageIds.forEach((packageId) => {
+          healthPackages
+            .find((pkg) => pkg.id === packageId)
+            ?.tests.forEach((t) => testIds.add(t.id));
+        });
+
+        const pendingWithTat = Array.from(testIds)
+          .filter((id) => {
+            const result = row.testResult?.find((tr) => tr.testId === id);
+            return !(result?.isFilled && result?.reportStatus === 'Completed');
+          })
+          .map((id) => ({ id, info: testTatInfo[id] }))
+          .filter(({ info }) => typeof info?.turnAroundSeconds === 'number');
+
+        if (pendingWithTat.length === 0) {
+          return <span className="text-p3 text-pneutral-500">-</span>;
+        }
+
+        return (
+          <div className="flex flex-col items-start gap-1.5">
+            {pendingWithTat.map(({ id, info }) => (
+              <TatCountdown key={id} tatSeconds={info!.turnAroundSeconds!} startedAt={row.sampleCollectedAt} testName={info!.name} />
+            ))}
           </div>
         );
       },
