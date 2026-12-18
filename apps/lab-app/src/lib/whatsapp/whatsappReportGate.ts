@@ -63,6 +63,7 @@ export const toReportPatientData = (patient: Patient): PatientData => {
         testIds: visit?.testIds ?? [],
         packageIds: visit?.packageIds ?? [],
         dateOfBirth: patient.dateOfBirth ?? '',
+        age: patient.age ?? '',
         visitType: visit?.visitType,
         doctorId: visit?.doctorId !== undefined && visit?.doctorId !== null ? Number(visit.doctorId) : 0,
         doctorName,
