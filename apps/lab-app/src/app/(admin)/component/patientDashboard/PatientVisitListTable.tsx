@@ -885,6 +885,7 @@ const PatientVisitListTable: React.FC<PatientVisitListTableProps> = ({ onAddPati
               testIds: viewReportDetails.visit?.testIds ?? [],
               packageIds: viewReportDetails.visit?.packageIds ?? [],
               dateOfBirth: viewReportDetails.dateOfBirth ?? '',
+              age: viewReportDetails.age ?? '',
               visitType: viewReportDetails.visit?.visitType ?? VisitType.OUT_PATIENT,
               doctorId: viewReportDetails.visit?.doctorId !== undefined && viewReportDetails.visit?.doctorId !== null
                 ? Number(viewReportDetails.visit?.doctorId)
