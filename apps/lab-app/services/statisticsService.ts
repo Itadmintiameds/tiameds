@@ -17,6 +17,7 @@ import {
     PackagesSummaryData,
     EarningsByCategoryData,
     GridReportResponse,
+    TestTatReport,
 } from '@/types/statisticsData';
 
 const statsApi = axios.create({
@@ -318,6 +319,32 @@ export const getLabPerformance = async (
         return response.data.data;
     } catch (error: unknown) {
         throw new Error(extractErrorMessage(url, error, 'An error occurred while fetching lab performance.'));
+    }
+}
+
+/**
+ * Test Performance Summary: per (lab, test) configured TAT vs average time taken.
+ * Backend: GET /lab-super-admin/stats/tat/lab-wise (page size max 200).
+ */
+export const getLabWiseTat = async (
+    labId?: number | string,
+    startDate?: string,
+    endDate?: string,
+    page: number = 0,
+    size: number = 50
+): Promise<TestTatReport> => {
+    const params = new URLSearchParams();
+    if (labId !== undefined && labId !== null && labId !== '') params.append('labId', String(labId));
+    if (startDate) params.append('startDate', startDate);
+    if (endDate) params.append('endDate', endDate);
+    params.append('page', String(page));
+    params.append('size', String(size));
+    const url = `/tat/lab-wise?${params.toString()}`;
+    try {
+        const response = await statsApi.get<{ data: TestTatReport; message: string; status: string }>(url);
+        return response.data.data;
+    } catch (error: unknown) {
+        throw new Error(extractErrorMessage(url, error, 'An error occurred while fetching test performance.'));
     }
 }
 

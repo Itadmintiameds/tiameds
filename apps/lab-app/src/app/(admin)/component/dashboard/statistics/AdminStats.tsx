@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import dayjs from "dayjs";  
 import {
   ArrowUp,
@@ -53,6 +53,7 @@ import {
   getAgeGenderDistribution,
   getGridReport,
   getPackagePerformance,
+  getTatForLab,
 } from "../../../../../../services/adminStatService";
 import {
   DashboardKpi,
@@ -86,6 +87,7 @@ import {
 } from "@/lib/stats/dashboardCardCsv";
 import { splitTestNames } from "@/lib/stats/gridReportCsv";
 import CardDownloadButton from "./CardDownloadButton";
+import TestPerformanceSummary, { type TestPerformanceFetchArgs } from "./TestPerformanceSummary";
 
 type DateFilterType = "currentFY" | "week" | "month" | "lastMonth" | "year" | "custom";
 
@@ -378,6 +380,12 @@ const AdminStats = () => {
   const { currentLab } = useLabs();
   const labId = currentLab?.id;
 
+  // Test Performance Summary: the card's date range, and its fetcher (stable per lab so it doesn't refetch every render).
+  const fetchTestTatPage = useCallback(
+    ({ startDate, endDate, page, size }: TestPerformanceFetchArgs) => getTatForLab(labId as number, startDate, endDate, page, size),
+    [labId]
+  );
+
   // Loading states
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -404,6 +412,12 @@ const AdminStats = () => {
 
   const [packageFilter, setPackageFilter] = useState<DateFilterType>("currentFY");
   const [packageCustomRange, setPackageCustomRange] = useState<DateRange>({
+    startDate: dayjs().subtract(7, "days").format("YYYY-MM-DD"),
+    endDate: dayjs().format("YYYY-MM-DD"),
+  });
+
+  const [testPerfFilter, setTestPerfFilter] = useState<DateFilterType>("currentFY");
+  const [testPerfCustomRange, setTestPerfCustomRange] = useState<DateRange>({
     startDate: dayjs().subtract(7, "days").format("YYYY-MM-DD"),
     endDate: dayjs().format("YYYY-MM-DD"),
   });
@@ -482,12 +496,18 @@ const AdminStats = () => {
   // Which Billing Report rows have their "N Tests" dropdown open (keyed by billingId).
   const [expandedGridTests, setExpandedGridTests] = useState<Record<string, boolean>>({});
 
+  const testPerfRange = useMemo(
+    () => getDateRange(testPerfFilter, testPerfCustomRange),
+    [testPerfFilter, testPerfCustomRange]
+  );
+
   // ========== SYNC FILTERS ==========
   useEffect(() => {
     setRevenueFilter(globalFilter);
     setCategoryFilter(globalFilter);
     setPackageFilter(globalFilter);
     setTechnicianFilter(globalFilter);
+    setTestPerfFilter(globalFilter);
     setDoctorsFilter(globalFilter);
     setCollectionFilter(globalFilter);
     setAgeGenderFilter(globalFilter);
@@ -500,6 +520,7 @@ const AdminStats = () => {
       setCategoryCustomRange(globalCustomRange);
       setPackageCustomRange(globalCustomRange);
       setTechnicianCustomRange(globalCustomRange);
+      setTestPerfCustomRange(globalCustomRange);
       setDoctorsCustomRange(globalCustomRange);
       setCollectionCustomRange(globalCustomRange);
       setAgeGenderCustomRange(globalCustomRange);
@@ -2367,6 +2388,23 @@ const AdminStats = () => {
           </div>
         </div>
       </div>
+
+      {/* ===== TEST PERFORMANCE SUMMARY (TAT) ===== */}
+      {labId !== undefined && (
+        <TestPerformanceSummary
+          fetchPage={fetchTestTatPage}
+          startDate={testPerfRange.startDate}
+          endDate={testPerfRange.endDate}
+          fixedLabName={currentLab?.name}
+          dateFilterControl={renderFilterDropdown(
+            testPerfFilter,
+            setTestPerfFilter,
+            testPerfCustomRange,
+            setTestPerfCustomRange,
+            false
+          )}
+        />
+      )}
 
       {/* ===== BILLING REPORT ===== */}
       <div className="rounded-lg border border-pneutral-100 bg-base-white px-4 py-2 shadow-xsm">

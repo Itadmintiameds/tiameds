@@ -214,6 +214,38 @@ export interface TopReferringDoctor {
     revenue: number;
 }
 
+// Test Performance Summary (TAT): one row per (lab, test). All times are seconds.
+export interface TestTatRow {
+    labId: number;
+    labName: string;
+    testId: number;
+    testName: string;
+    testCode: string | null;
+    /** The test's configured TAT; null when the test has none. */
+    turnAroundSeconds: number | null;
+    completedCount: number;
+    /** Average time taken from sample collection to report completion. */
+    avgTimeTakenSeconds: number | null;
+    minTimeTakenSeconds: number | null;
+    maxTimeTakenSeconds: number | null;
+    withinTatCount: number;
+    delayedCount: number;
+}
+
+export interface TestTatPage {
+    content: TestTatRow[];
+    page: number;
+    size: number;
+    totalElements: number;
+    totalPages: number;
+}
+
+export interface TestTatReport {
+    startDate: string;
+    endDate: string;
+    rows: TestTatPage;
+}
+
 export interface LabPerformanceRow {
     rank: number;
     labId: number;

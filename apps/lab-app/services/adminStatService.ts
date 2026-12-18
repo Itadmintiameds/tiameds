@@ -26,6 +26,7 @@ import {
     PackagePerformance,
     CategoryRollupBackfillResult,
 } from '@/types/adminStatsData';
+import type { TestTatReport } from '@/types/statisticsData';
 
 const adminStatsApi = axios.create({
     baseURL: '/api/admin-stats',
@@ -420,4 +421,23 @@ export const triggerCategoryRollupBackfill = async (
         url,
         'An error occurred while triggering the category rollup backfill.'
     );
+};
+
+/**
+ * Test Performance Summary (TAT) for one lab: per test the configured TAT vs the average time taken.
+ * Backend: GET /lab-admin/stats/{labId}/tat (page size max 200). Same shape as the super admin report.
+ */
+export const getTatForLab = async (
+    labId: number | string,
+    startDate?: string,
+    endDate?: string,
+    page: number = 0,
+    size: number = 50
+): Promise<TestTatReport> => {
+    const params = new URLSearchParams();
+    if (startDate) params.append('startDate', startDate);
+    if (endDate) params.append('endDate', endDate);
+    params.append('page', String(page));
+    params.append('size', String(size));
+    return get<TestTatReport>(`/${labId}/tat?${params.toString()}`, 'An error occurred while fetching test performance.');
 };

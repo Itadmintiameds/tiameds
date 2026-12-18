@@ -41,6 +41,7 @@ import {
   getRevenueTrend,
   getRevenueByLab,
   getLabPerformance,
+  getLabWiseTat,
   getTopReferringDoctors,
   getDetailedBilling,
   getPackagesSummary,
@@ -60,6 +61,7 @@ import {
 import Loader from "../../common/Loader";
 import CardDownloadButton from "./CardDownloadButton";
 import BillingSummaryDetailsModal from "./BillingSummaryDetailsModal";
+import TestPerformanceSummary, { type TestPerformanceFetchArgs } from "./TestPerformanceSummary";
 import { splitTestNames } from "@/lib/stats/gridReportCsv";
 import {
   buildBillingSummaryCsv,
@@ -76,6 +78,10 @@ import { downloadCSV } from "@/utils/csvUtils";
 import { toast } from "react-toastify";
 
 type DateFilterType = "currentFY" | "week" | "month" | "lastMonth" | "year" | "custom";
+
+// Module-level so its identity is stable (TestPerformanceSummary re-fetches when it changes).
+const fetchTestTatPage = ({ labId, startDate, endDate, page, size }: TestPerformanceFetchArgs) =>
+  getLabWiseTat(labId, startDate, endDate, page, size);
 
 interface DateRange {
   startDate: string;
@@ -498,6 +504,12 @@ const SuperAdminStats = () => {
     endDate: dayjs().format("YYYY-MM-DD"),
   });
 
+  const [testPerfFilter, setTestPerfFilter] = useState<DateFilterType>("currentFY");
+  const [testPerfCustomRange, setTestPerfCustomRange] = useState<DateRange>({
+    startDate: dayjs().subtract(7, "days").format("YYYY-MM-DD"),
+    endDate: dayjs().format("YYYY-MM-DD"),
+  });
+
   const [doctorsFilter, setDoctorsFilter] = useState<DateFilterType>("currentFY");
   const [doctorsCustomRange, setDoctorsCustomRange] = useState<DateRange>({
     startDate: dayjs().subtract(7, "days").format("YYYY-MM-DD"),
@@ -583,6 +595,7 @@ const SuperAdminStats = () => {
     setPackagesFilter(globalFilter);
     setBillingFilter(globalFilter);
     setPerformanceFilter(globalFilter);
+    setTestPerfFilter(globalFilter);
     setDoctorsFilter(globalFilter);
     setGridFilter(globalFilter);
   }, [globalFilter]);
@@ -597,6 +610,7 @@ const SuperAdminStats = () => {
       setPackagesCustomRange(globalCustomRange);
       setBillingCustomRange(globalCustomRange);
       setPerformanceCustomRange(globalCustomRange);
+      setTestPerfCustomRange(globalCustomRange);
       setDoctorsCustomRange(globalCustomRange);
       setGridCustomRange(globalCustomRange);
     }
@@ -1302,6 +1316,10 @@ const SuperAdminStats = () => {
   const packagesChartData = getPackagesChartData();
   const alertsData = getAlertsData();
   const tableData = getFormattedLabPerformance();
+  const testPerfRange = useMemo(
+    () => getDateRange(testPerfFilter, testPerfCustomRange),
+    [testPerfFilter, testPerfCustomRange]
+  );
   const doctorsData = getFormattedDoctors();
   const earnings = getEarningsForCategory();
   const categoryOptions = getCategoriesForDropdown();
@@ -2300,6 +2318,21 @@ const SuperAdminStats = () => {
           </table>
         </div>
       </div>
+
+      {/* Test Performance Summary (TAT) - own date filter + own lab filter */}
+      <TestPerformanceSummary
+        fetchPage={fetchTestTatPage}
+        startDate={testPerfRange.startDate}
+        endDate={testPerfRange.endDate}
+        labOptions={labs.map((lab) => ({ id: lab.id, name: lab.name }))}
+        dateFilterControl={renderFilterDropdown(
+          testPerfFilter,
+          setTestPerfFilter,
+          testPerfCustomRange,
+          setTestPerfCustomRange,
+          false
+        )}
+      />
 
       {/* Billing Grid Report */}
       <div className="rounded-lg border border-pneutral-100 bg-base-white px-4 py-2 shadow-xsm">
