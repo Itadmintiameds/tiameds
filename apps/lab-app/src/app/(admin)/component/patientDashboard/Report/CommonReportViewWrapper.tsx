@@ -42,6 +42,33 @@ interface ApiReport {
 // If the backend later includes patientId on those feeds, this lookup simply stops firing.
 const patientIdByVisit = new Map<number, number>();
 
+// Sample Management's feeds also omit `age` (VisitSampleDto has no such field), so a patient
+// registered with an age instead of a date of birth would print "N/A". The same visit lookup
+// returns the full patient record, so age / DOB are read from it here, once per visit.
+interface PatientAgeInfo {
+    age?: string;
+    dateOfBirth?: string;
+}
+const ageInfoByVisit = new Map<number, PatientAgeInfo>();
+
+const extractAgeInfo = (response: unknown): PatientAgeInfo => {
+    const roots = [response, (response as { data?: unknown } | undefined)?.data];
+    for (const root of roots) {
+        const candidates = [
+            (root as { patient?: unknown } | undefined)?.patient,
+            root,
+        ];
+        for (const candidate of candidates) {
+            if (!candidate || typeof candidate !== "object") continue;
+            const record = candidate as Record<string, unknown>;
+            const age = typeof record.age === "string" && record.age.trim() && record.age !== "null" ? record.age : undefined;
+            const dateOfBirth = typeof record.dateOfBirth === "string" && record.dateOfBirth.trim() ? record.dateOfBirth : undefined;
+            if (age || dateOfBirth) return { age, dateOfBirth };
+        }
+    }
+    return {};
+};
+
 // Only a real, positive id counts -- 0 and "" are the shapes a missing id arrives in here,
 // and passing either to the snapshot endpoint would be a pointless failing request.
 const toPatientId = (value: unknown): number | undefined => {
@@ -88,10 +115,11 @@ const extractPatientId = (response: unknown, visitId: number): number | undefine
 
 const lookupPatientId = async (labId: number, visitId: number): Promise<number | undefined> => {
     const cached = patientIdByVisit.get(visitId);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined && ageInfoByVisit.has(visitId)) return cached;
 
     try {
         const response = await getPatientByVisitIdAndVisitDetails(labId, visitId);
+        ageInfoByVisit.set(visitId, extractAgeInfo(response));
         const patientId = extractPatientId(response, visitId);
         if (patientId !== undefined) {
             patientIdByVisit.set(visitId, patientId);
@@ -119,10 +147,13 @@ const CommonReportViewWrapper = (props: CommonReportViewWrapperProps) => {
     const [error, setError] = useState<string>();
     const [reports, setReports] = useState<ConsolidatedReport[] | null>(null);
     const [resolvedPatientId, setResolvedPatientId] = useState<number>();
+    const [resolvedAgeInfo, setResolvedAgeInfo] = useState<PatientAgeInfo>();
     const [storedObservation, setStoredObservation] = useState<AiClinicalObservation | null>();
     const [radiologyReports, setRadiologyReports] = useState<RadiologyReport[]>([]);
 
     const callerPatientId = toPatientId(patientData?.patientId);
+    // Neither a DOB nor an age came with the patient: look the record up so the header does not print "N/A".
+    const needsAgeLookup = !patientData?.dateOfBirth && !patientData?.age;
 
     // AI Clinical Observations only exist for a finished order, so there is nothing to look
     // up for a part-completed visit -- same condition the report view uses to decide whether
@@ -139,7 +170,7 @@ const CommonReportViewWrapper = (props: CommonReportViewWrapperProps) => {
             // shows a loader until reports arrive, so resolving the patient in parallel
             // costs no extra wait before the report paints.
             const patientLookup =
-                callerPatientId !== undefined
+                callerPatientId !== undefined && !needsAgeLookup
                     ? Promise.resolve(callerPatientId)
                     : lookupPatientId(currentLab.id, visitId);
 
@@ -166,6 +197,7 @@ const CommonReportViewWrapper = (props: CommonReportViewWrapperProps) => {
             setResolvedPatientId(
                 patientResult.status === "fulfilled" ? patientResult.value : undefined
             );
+            setResolvedAgeInfo(ageInfoByVisit.get(visitId));
 
             // A failed read is treated as "nothing saved": the view then generates and
             // writes, which is the correct recovery either way. Says so out loud, though --
@@ -195,14 +227,19 @@ const CommonReportViewWrapper = (props: CommonReportViewWrapperProps) => {
         };
 
         fetchData();
-    }, [currentLab?.id, visitId, callerPatientId, orderComplete]);
+    }, [currentLab?.id, visitId, callerPatientId, orderComplete, needsAgeLookup]);
 
     // What the report view actually renders against: the caller's patient data, with the
     // patient id filled in when the caller had none.
-    const effectivePatientData = useMemo<PatientData>(
-        () => (callerPatientId !== undefined ? patientData : { ...patientData, patientId: resolvedPatientId }),
-        [patientData, callerPatientId, resolvedPatientId]
-    );
+    const effectivePatientData = useMemo<PatientData>(() => {
+        const withId = callerPatientId !== undefined ? patientData : { ...patientData, patientId: resolvedPatientId };
+        if (!needsAgeLookup || !resolvedAgeInfo) return withId;
+        return {
+            ...withId,
+            dateOfBirth: resolvedAgeInfo.dateOfBirth ?? withId.dateOfBirth,
+            age: resolvedAgeInfo.age ?? withId.age,
+        };
+    }, [patientData, callerPatientId, resolvedPatientId, needsAgeLookup, resolvedAgeInfo]);
 
     if (loading) {
         return (
