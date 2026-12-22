@@ -208,7 +208,8 @@ const TestPerformanceSummary: React.FC<TestPerformanceSummaryProps> = ({
             ) : (
               rows.map((row, index) => {
                 const status = getTatStatus(row);
-                const difference = formatTatDifference(row);
+                // Colour already says good (green) / bad (red), so drop the +/- sign on screen.
+                const difference = formatTatDifference(row).replace(/^[+-]/, "");
                 return (
                   <tr
                     key={row.testName}

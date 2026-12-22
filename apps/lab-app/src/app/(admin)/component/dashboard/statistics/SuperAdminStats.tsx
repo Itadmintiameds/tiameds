@@ -77,6 +77,14 @@ import {
 import { downloadCSV } from "@/utils/csvUtils";
 import { toast } from "react-toastify";
 
+type LabRankFilter = "all" | "top5" | "bottom5";
+
+const LAB_RANK_OPTIONS: { value: LabRankFilter; label: string }[] = [
+  { value: "all", label: "All Labs" },
+  { value: "top5", label: "Top 5" },
+  { value: "bottom5", label: "Bottom 5 Labs" },
+];
+
 type DateFilterType = "currentFY" | "week" | "month" | "lastMonth" | "year" | "custom";
 
 // Module-level so its identity is stable (TestPerformanceSummary re-fetches when it changes).
@@ -558,10 +566,10 @@ const SuperAdminStats = () => {
   const [revenueChartData, setRevenueChartData] = useState<Array<{ label: string; revenue: number }>>([]);
 
   // Revenue Trend (Top 5 Labs) card
-  const [revenueByLab, setRevenueByLab] = useState<RevenueByLabRow[]>([]);
-  // Unsliced list (every lab) - the card draws only the top 5, the CSV exports all.
+  // Every lab (backend returns them sorted by revenue, highest first). The card slices this
+  // per the Top 5 / Bottom 5 / All Labs filter; the CSV always exports the full list.
   const [allRevenueByLab, setAllRevenueByLab] = useState<RevenueByLabRow[]>([]);
-  const [totalLabsForRevenue, setTotalLabsForRevenue] = useState<number>(0);
+  const [labRankFilter, setLabRankFilter] = useState<LabRankFilter>("all");
 
   const [labPerformance, setLabPerformance] = useState<LabPerformanceRow[]>([]);
   const [topDoctors, setTopDoctors] = useState<TopReferringDoctor[]>([]);
@@ -743,14 +751,10 @@ const SuperAdminStats = () => {
     try {
       const rows = await getRevenueByLab(labIdParam, startDate, endDate);
       const allLabsRevenue = rows || [];
-      setTotalLabsForRevenue(allLabsRevenue.length);
-      setRevenueByLab(allLabsRevenue.slice(0, 5));
       setAllRevenueByLab(allLabsRevenue);
     } catch (error) {
       console.error("Error fetching revenue by lab:", error);
       setRevenueByLabError(error instanceof Error ? error.message : "Failed to load revenue by lab");
-      setTotalLabsForRevenue(0);
-      setRevenueByLab([]);
       setAllRevenueByLab([]);
     } finally {
       setRevenueByLabLoading(false);
@@ -1333,10 +1337,15 @@ const SuperAdminStats = () => {
   );
 
   // Top labs data (revenue kept in raw currency units; formatted for display via getRevenueAxisConfig)
-  const topLabs = revenueByLab.map((lab) => ({
-    name: lab.labName || "Unknown Lab",
-    revenue: lab.revenue || 0,
-  }));
+  const sortedLabRevenue = [...allRevenueByLab]
+    .map((lab) => ({ name: lab.labName || "Unknown Lab", revenue: lab.revenue || 0 }))
+    .sort((a, b) => b.revenue - a.revenue);
+  const topLabs =
+    labRankFilter === "top5"
+      ? sortedLabRevenue.slice(0, 5)
+      : labRankFilter === "bottom5"
+        ? sortedLabRevenue.slice(-5).reverse() // lowest revenue first
+        : sortedLabRevenue;
 
   const revenueAxisConfig = getRevenueAxisConfig(
     Math.max(0, ...revenueChartData.map((d: { revenue: number }) => d.revenue || 0))
@@ -1686,9 +1695,11 @@ const SuperAdminStats = () => {
               <h2 className="text-p4 font-heading font-semibold text-pneutral-900">
                 {selectedLabName
                   ? `Revenue Trend "${selectedLabName}"`
-                  : totalLabsForRevenue > 5
+                  : labRankFilter === "top5"
                     ? "Revenue Trend (Top 5 Labs)"
-                    : "Revenue Trend Lab Wise"}
+                    : labRankFilter === "bottom5"
+                      ? "Revenue Trend (Bottom 5 Labs)"
+                      : "Revenue Trend Lab Wise"}
               </h2>
               <CardDownloadButton
                 onClick={handleDownloadRevenueByLabCsv}
@@ -1697,6 +1708,19 @@ const SuperAdminStats = () => {
               />
             </div>
             <div className="flex items-center gap-3">
+              {!selectedLabName && (
+                <select
+                  value={labRankFilter}
+                  onChange={(e) => setLabRankFilter(e.target.value as LabRankFilter)}
+                  className="rounded-lg border border-pneutral-100 bg-pneutral-100 px-4 py-2 text-p3 font-medium text-pneutral-900 focus:outline-none focus:ring-2 focus:ring-secondary-500"
+                >
+                  {LAB_RANK_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              )}
               {renderFilterDropdown(
                 topLabsFilter,
                 setTopLabsFilter,
@@ -1706,6 +1730,8 @@ const SuperAdminStats = () => {
               )}
             </div>
           </div>
+          {/* Shows 5 labs at a glance; more labs scroll inside this box (axis stays pinned at the bottom). */}
+          <div className="max-h-[230px] overflow-y-auto pr-2">
           <div className="space-y-4">
             {revenueByLabLoading ? (
               <div className="flex items-center justify-center py-8">
@@ -1715,7 +1741,7 @@ const SuperAdminStats = () => {
               <div className="text-center py-8 text-danger-500">{revenueByLabError}</div>
             ) : topLabs.length > 0 ? (
               topLabs.map((lab, index) => (
-                <div key={index} className="grid grid-cols-[1.2fr_2.5fr_64px] items-center gap-5">
+                <div key={index} className="grid grid-cols-[1.2fr_2.5fr_80px] items-center gap-5">
                   <p className="truncate text-p3 font-medium text-pneutral-900">{lab.name}</p>
                   <div className="relative h-4 overflow-hidden rounded-full bg-secondary-100">
                     <div
@@ -1725,7 +1751,7 @@ const SuperAdminStats = () => {
                       }}
                     />
                   </div>
-                  <p className="w-20 text-right text-p3 font-semibold text-pneutral-900">
+                  <p className="pl-3 pr-2 text-right text-p3 font-semibold text-pneutral-900">
                     {topLabsAxisConfig.formatTick(lab.revenue)}
                   </p>
                 </div>
@@ -1734,7 +1760,7 @@ const SuperAdminStats = () => {
               <div className="text-center py-8 text-pneutral-500">No data available</div>
             )}
           </div>
-        <div className="grid grid-cols-[1.2fr_2.5fr_64px] gap-5 mt-5">
+        <div className="sticky bottom-0 mt-1 grid grid-cols-[1.2fr_2.5fr_80px] gap-5 bg-base-white pt-4">
   <div />
 
  <div className="relative h-6">
@@ -1753,6 +1779,7 @@ const SuperAdminStats = () => {
 
   <div />
 </div>
+          </div>
         </div>
       </div>
 
