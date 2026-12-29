@@ -339,103 +339,105 @@ const getSnapshotParameterSeries = (test: HealthSnapshotTest): SnapshotParamSeri
     return order.map((key) => byKey.get(key)!);
 };
 
-// How far one parameter's reading sits from its own normal range, in half-width units:
-// 0 sits at the range's centre, +-1 sits exactly on its boundary. Every reference-range
-// format below is normalized into that same +-1 scale so parameters reported in
-// completely different units (mg/dL, cells/cumm, %, ...) can be averaged together
-// meaningfully -- that average is what lets one sparkline speak for an entire
-// multi-parameter panel. The math mirrors scoreValue's own overshoot ratio exactly
-// (verified boundary-for-boundary), so a single-parameter test's composite reduces to
-// the exact same critical/borderline call scoreValue would already make for it.
-const parameterDeviation = (enteredValue?: string, normalRange?: string): number | null => {
-    if (!enteredValue || !normalRange || enteredValue === "N/A" || normalRange === "N/A") return null;
-    const value = parseFloat(enteredValue);
-    if (isNaN(value)) return null;
-    const range = normalRange.trim();
+// Health Snapshot is hidden for now -- uncomment to restore it.
+// // How far one parameter's reading sits from its own normal range, in half-width units:
+// // 0 sits at the range's centre, +-1 sits exactly on its boundary. Every reference-range
+// // format below is normalized into that same +-1 scale so parameters reported in
+// // completely different units (mg/dL, cells/cumm, %, ...) can be averaged together
+// // meaningfully -- that average is what lets one sparkline speak for an entire
+// // multi-parameter panel. The math mirrors scoreValue's own overshoot ratio exactly
+// // (verified boundary-for-boundary), so a single-parameter test's composite reduces to
+// // the exact same critical/borderline call scoreValue would already make for it.
+// const parameterDeviation = (enteredValue?: string, normalRange?: string): number | null => {
+//     if (!enteredValue || !normalRange || enteredValue === "N/A" || normalRange === "N/A") return null;
+//     const value = parseFloat(enteredValue);
+//     if (isNaN(value)) return null;
+//     const range = normalRange.trim();
 
-    // Format 1: "12 - 16" (min-max band).
-    const rangeMatch = range.match(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)/);
-    if (rangeMatch) {
-        const min = parseFloat(rangeMatch[1]);
-        const max = parseFloat(rangeMatch[2]);
-        const mid = (min + max) / 2;
-        const half = Math.max((max - min) / 2, Number.EPSILON);
-        return (value - mid) / half;
-    }
+//     // Format 1: "12 - 16" (min-max band).
+//     const rangeMatch = range.match(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)/);
+//     if (rangeMatch) {
+//         const min = parseFloat(rangeMatch[1]);
+//         const max = parseFloat(rangeMatch[2]);
+//         const mid = (min + max) / 2;
+//         const half = Math.max((max - min) / 2, Number.EPSILON);
+//         return (value - mid) / half;
+//     }
 
-    // Format 2: "< 5.0" -- below threshold is unconditionally normal (pinned to 0,
-    // matching scoreValue's own unconditional "normal" verdict there); at/above the
-    // threshold the deviation crosses +1 right at the boundary and grows from there.
-    const lessThanMatch = range.match(/<\s*(\d+(?:\.\d+)?)/);
-    if (lessThanMatch) {
-        const threshold = parseFloat(lessThanMatch[1]);
-        if (threshold <= 0) return null;
-        if (value < threshold) return 0;
-        return 1 + 2 * ((value - threshold) / threshold);
-    }
+//     // Format 2: "< 5.0" -- below threshold is unconditionally normal (pinned to 0,
+//     // matching scoreValue's own unconditional "normal" verdict there); at/above the
+//     // threshold the deviation crosses +1 right at the boundary and grows from there.
+//     const lessThanMatch = range.match(/<\s*(\d+(?:\.\d+)?)/);
+//     if (lessThanMatch) {
+//         const threshold = parseFloat(lessThanMatch[1]);
+//         if (threshold <= 0) return null;
+//         if (value < threshold) return 0;
+//         return 1 + 2 * ((value - threshold) / threshold);
+//     }
 
-    // Format 3: mirror of Format 2 -- at/above threshold is unconditionally normal
-    // (pinned to 0); below it the deviation crosses -1 at the boundary and falls further.
-    const greaterThanMatch = range.match(/>\s*(\d+(?:\.\d+)?)/);
-    if (greaterThanMatch) {
-        const threshold = parseFloat(greaterThanMatch[1]);
-        if (threshold <= 0) return null;
-        if (value >= threshold) return 0;
-        return -1 + 2 * ((value - threshold) / threshold);
-    }
+//     // Format 3: mirror of Format 2 -- at/above threshold is unconditionally normal
+//     // (pinned to 0); below it the deviation crosses -1 at the boundary and falls further.
+//     const greaterThanMatch = range.match(/>\s*(\d+(?:\.\d+)?)/);
+//     if (greaterThanMatch) {
+//         const threshold = parseFloat(greaterThanMatch[1]);
+//         if (threshold <= 0) return null;
+//         if (value >= threshold) return 0;
+//         return -1 + 2 * ((value - threshold) / threshold);
+//     }
 
-    // Format 4: qualitative -- no numeric band to measure a deviation against.
-    return null;
-};
+//     // Format 4: qualitative -- no numeric band to measure a deviation against.
+//     return null;
+// };
 
-// A large, arbitrary shift so the composite value below never prints as a negative
-// number -- the min-max regex scoreValue/parameterDeviation both use has no support for
-// a leading "-", so a genuinely negative composite would be silently misparsed. The
-// shift is constant across every point in a series, so it cancels out of the
-// sparkline's own min/max normalization and never affects the drawn shape.
-const COMPOSITE_OFFSET = 1000;
+// // A large, arbitrary shift so the composite value below never prints as a negative
+// // number -- the min-max regex scoreValue/parameterDeviation both use has no support for
+// // a leading "-", so a genuinely negative composite would be silently misparsed. The
+// // shift is constant across every point in a series, so it cancels out of the
+// // sparkline's own min/max normalization and never affects the drawn shape.
+// const COMPOSITE_OFFSET = 1000;
 
-// One point per visit: every parameter on that visit's testRows gets its own deviation
-// (see parameterDeviation), averaged into a single composite and re-encoded onto the
-// enteredValue/referenceRange fields buildTestSparkline and scoreValue already know how
-// to plot and grade -- this is what lets one sparkline represent an entire panel (CBC,
-// LFT, ...) instead of whichever single field the snapshot API happens to mirror onto
-// the visit level. A visit with nothing numerically scoreable (e.g. an all-qualitative
-// panel) keeps its original mirrored value, leaving the existing categorical sparkline
-// path in buildTestSparkline untouched.
-const buildCompositeTestSeries = (test: HealthSnapshotTest): HealthSnapshotTestResult[] => {
-    const deduped = dedupeSnapshotResults(test.results);
-    return deduped.map((result) => {
-        const rows =
-            result.testRows && result.testRows.length > 0
-                ? result.testRows
-                : [
-                    {
-                        testParameter: test.testName,
-                        normalRange: result.referenceRange,
-                        enteredValue: result.enteredValue,
-                        unit: result.unit,
-                        referenceAgeRange: result.referenceAgeRange,
-                    },
-                ];
+// Health Snapshot is hidden for now -- uncomment to restore it.
+// // One point per visit: every parameter on that visit's testRows gets its own deviation
+// // (see parameterDeviation), averaged into a single composite and re-encoded onto the
+// // enteredValue/referenceRange fields buildTestSparkline and scoreValue already know how
+// // to plot and grade -- this is what lets one sparkline represent an entire panel (CBC,
+// // LFT, ...) instead of whichever single field the snapshot API happens to mirror onto
+// // the visit level. A visit with nothing numerically scoreable (e.g. an all-qualitative
+// // panel) keeps its original mirrored value, leaving the existing categorical sparkline
+// // path in buildTestSparkline untouched.
+// const buildCompositeTestSeries = (test: HealthSnapshotTest): HealthSnapshotTestResult[] => {
+//     const deduped = dedupeSnapshotResults(test.results);
+//     return deduped.map((result) => {
+//         const rows =
+//             result.testRows && result.testRows.length > 0
+//                 ? result.testRows
+//                 : [
+//                     {
+//                         testParameter: test.testName,
+//                         normalRange: result.referenceRange,
+//                         enteredValue: result.enteredValue,
+//                         unit: result.unit,
+//                         referenceAgeRange: result.referenceAgeRange,
+//                     },
+//                 ];
 
-        const deviations = rows
-            .map((row) => parameterDeviation(row.enteredValue, row.normalRange))
-            .filter((d): d is number => d !== null);
+//         const deviations = rows
+//             .map((row) => parameterDeviation(row.enteredValue, row.normalRange))
+//             .filter((d): d is number => d !== null);
 
-        if (deviations.length === 0) return result;
+//         if (deviations.length === 0) return result;
 
-        const avg = deviations.reduce((sum, d) => sum + d, 0) / deviations.length;
-        return {
-            ...result,
-            enteredValue: String(avg + COMPOSITE_OFFSET),
-            referenceRange: `${COMPOSITE_OFFSET - 1} - ${COMPOSITE_OFFSET + 1}`,
-        };
-    });
-};
+//         const avg = deviations.reduce((sum, d) => sum + d, 0) / deviations.length;
+//         return {
+//             ...result,
+//             enteredValue: String(avg + COMPOSITE_OFFSET),
+//             referenceRange: `${COMPOSITE_OFFSET - 1} - ${COMPOSITE_OFFSET + 1}`,
+//         };
+//     });
+// };
 
-// Health Snapshot trend lines always lay dots on a fixed grid of the last N visits.
-const SPARKLINE_MAX_VISITS = 4;
+// // Health Snapshot trend lines always lay dots on a fixed grid of the last N visits.
+// const SPARKLINE_MAX_VISITS = 4;
 
 // ---------------------------------------------------------------------------
 // Summary region layout planner
@@ -479,7 +481,7 @@ const SUMMARY_CARD_ORDER: SummaryCardId[] = ["alerts", "findings", "snapshot"];
 const SUMMARY_CARD_CHROME_PX = 52; // card padding + title row
 const ALERT_TILES_PX = 80; // the four stat tiles: one row at any width
 const FINDING_ROW_PX = 30; // one two-line finding entry + its row gap
-const SNAPSHOT_ROW_PX = 30; // one test name + sparkline
+// const SNAPSHOT_ROW_PX = 30; // one test name + sparkline
 
 // Greedy longest-first 2-partition: drop the tallest remaining card into whichever
 // column is currently shorter. This keeps the two columns within roughly one card's
@@ -1043,123 +1045,124 @@ const CommonReportView2 = ({
         return { kind: "unscored" };
     };
 
-    // Health Snapshot card shows trend as a small colored line chart instead of raw
-    // numbers -- color reflects the latest reading's status (reuses the same
-    // normal/borderline/critical scoring as Detailed Lab Results), shape reflects the
-    // last few visits' relative movement. Takes one already-deduped points array per
-    // test, built by buildCompositeTestSeries (all of that test's parameters combined
-    // into one value per visit).
-    const buildTestSparkline = (results: HealthSnapshotTestResult[]) => {
-        const width = 200;
-        const height = 28;
-        const padX = 6;
-        const padY = 5;
-        // Fixed 4-visit slot grid: with fewer visits the dots occupy only the first
-        // slots from the left instead of stretching across the full width.
-        const stepX = (width - padX * 2) / (SPARKLINE_MAX_VISITS - 1);
-        const plotH = height - padY * 2;
-        const xAt = (i: number) => padX + stepX * i;
+    // Health Snapshot is hidden for now -- uncomment to restore it.
+    // // Health Snapshot card shows trend as a small colored line chart instead of raw
+    // // numbers -- color reflects the latest reading's status (reuses the same
+    // // normal/borderline/critical scoring as Detailed Lab Results), shape reflects the
+    // // last few visits' relative movement. Takes one already-deduped points array per
+    // // test, built by buildCompositeTestSeries (all of that test's parameters combined
+    // // into one value per visit).
+    // const buildTestSparkline = (results: HealthSnapshotTestResult[]) => {
+    //     const width = 200;
+    //     const height = 28;
+    //     const padX = 6;
+    //     const padY = 5;
+    //     // Fixed 4-visit slot grid: with fewer visits the dots occupy only the first
+    //     // slots from the left instead of stretching across the full width.
+    //     const stepX = (width - padX * 2) / (SPARKLINE_MAX_VISITS - 1);
+    //     const plotH = height - padY * 2;
+    //     const xAt = (i: number) => padX + stepX * i;
 
-        // --- Numeric tests: value over time (Haemoglobin, WBC count, ...) ---
-        const numericPoints = results
-            .map((r) => ({
-                value: parseFloat(r.enteredValue),
-                score: scoreValue(r.enteredValue, r.referenceRange),
-            }))
-            .filter((p) => Number.isFinite(p.value));
+    //     // --- Numeric tests: value over time (Haemoglobin, WBC count, ...) ---
+    //     const numericPoints = results
+    //         .map((r) => ({
+    //             value: parseFloat(r.enteredValue),
+    //             score: scoreValue(r.enteredValue, r.referenceRange),
+    //         }))
+    //         .filter((p) => Number.isFinite(p.value));
 
-        if (numericPoints.length > 1) {
-            const usable = numericPoints.slice(-SPARKLINE_MAX_VISITS);
-            const values = usable.map((p) => p.value);
-            const min = Math.min(...values);
-            const max = Math.max(...values);
-            const range = max - min;
+    //     if (numericPoints.length > 1) {
+    //         const usable = numericPoints.slice(-SPARKLINE_MAX_VISITS);
+    //         const values = usable.map((p) => p.value);
+    //         const min = Math.min(...values);
+    //         const max = Math.max(...values);
+    //         const range = max - min;
 
-            const points = usable.map((p, i) => ({
-                x: xAt(i),
-                // Every reading identical: centre the flat line rather than pinning it to
-                // the floor of the track, where it reads as an axis instead of as data.
-                y: range === 0 ? height / 2 : height - padY - ((p.value - min) / range) * plotH,
-            }));
+    //         const points = usable.map((p, i) => ({
+    //             x: xAt(i),
+    //             // Every reading identical: centre the flat line rather than pinning it to
+    //             // the floor of the track, where it reads as an axis instead of as data.
+    //             y: range === 0 ? height / 2 : height - padY - ((p.value - min) / range) * plotH,
+    //         }));
 
-            const latest = usable[usable.length - 1].score;
-            const color =
-                latest.kind === "critical"
-                    ? REPORT_COLORS.danger500
-                    : latest.kind === "borderline"
-                        ? REPORT_COLORS.warning500
-                        : latest.kind === "normal"
-                            ? REPORT_COLORS.success600
-                            : REPORT_COLORS.neutral600;
+    //         const latest = usable[usable.length - 1].score;
+    //         const color =
+    //             latest.kind === "critical"
+    //                 ? REPORT_COLORS.danger500
+    //                 : latest.kind === "borderline"
+    //                     ? REPORT_COLORS.warning500
+    //                     : latest.kind === "normal"
+    //                         ? REPORT_COLORS.success600
+    //                         : REPORT_COLORS.neutral600;
 
-            return {
-                width,
-                height,
-                color,
-                points,
-                pointsAttr: points.map((p) => `${p.x},${p.y}`).join(" "),
-            };
-        }
+    //         return {
+    //             width,
+    //             height,
+    //             color,
+    //             points,
+    //             pointsAttr: points.map((p) => `${p.x},${p.y}`).join(" "),
+    //         };
+    //     }
 
-        // --- Qualitative tests: category over time (Positive/Negative, Reactive/
-        // Non-reactive, Present/Absent, ...). scoreValue can't grade these numerically, so
-        // they used to collapse to a lone bullet that showed no history at all. Mapping each
-        // distinct result to its own y-level keeps the same compact sparkline shape: a test
-        // that stays Negative reads as a flat line, one that flips reads as a step. ---
-        const categoricalPoints = results
-            .map((r) => (r.enteredValue || "").trim())
-            .filter((value) => value && value.toUpperCase() !== "N/A");
+    //     // --- Qualitative tests: category over time (Positive/Negative, Reactive/
+    //     // Non-reactive, Present/Absent, ...). scoreValue can't grade these numerically, so
+    //     // they used to collapse to a lone bullet that showed no history at all. Mapping each
+    //     // distinct result to its own y-level keeps the same compact sparkline shape: a test
+    //     // that stays Negative reads as a flat line, one that flips reads as a step. ---
+    //     const categoricalPoints = results
+    //         .map((r) => (r.enteredValue || "").trim())
+    //         .filter((value) => value && value.toUpperCase() !== "N/A");
 
-        if (categoricalPoints.length < 2) return null;
+    //     if (categoricalPoints.length < 2) return null;
 
-        const usable = categoricalPoints.slice(-SPARKLINE_MAX_VISITS);
+    //     const usable = categoricalPoints.slice(-SPARKLINE_MAX_VISITS);
 
-        // Case and hyphen/spacing variants of one result ("Non-reactive" vs "Non-Reactive")
-        // must collapse into a single category, or a purely cosmetic difference in how a
-        // technician typed the value draws a step implying the result changed when it did not.
-        // Other punctuation is preserved so "<0.5" and ">0.5" stay genuinely distinct.
-        const categoryKey = (value: string) => value.toUpperCase().replace(/[\s_-]+/g, " ").trim();
+    //     // Case and hyphen/spacing variants of one result ("Non-reactive" vs "Non-Reactive")
+    //     // must collapse into a single category, or a purely cosmetic difference in how a
+    //     // technician typed the value draws a step implying the result changed when it did not.
+    //     // Other punctuation is preserved so "<0.5" and ">0.5" stay genuinely distinct.
+    //     const categoryKey = (value: string) => value.toUpperCase().replace(/[\s_-]+/g, " ").trim();
 
-        // Distinct categories, ordered so a "positive/present" reading sits above a
-        // "negative/absent" one -- a rising line then reads as a move toward the flagged result.
-        const distinct: string[] = [];
-        usable.forEach((value) => {
-            const key = categoryKey(value);
-            if (!distinct.includes(key)) distinct.push(key);
-        });
-        // Lower rank sits higher on the chart. Graded urine-analysis results (Trace, 1+, 2+ ...)
-        // are ranked by severity between the two poles, so protein going Trace -> 3+ draws as a
-        // rising line rather than landing in arbitrary first-seen order.
-        const categoryRank = (value: string) => {
-            if (/NOT DETECTED|\b(NEGATIVE|ABSENT|NIL|NORMAL)\b|NON ?REACTIVE/.test(value)) return 40;
-            if (/\b(POSITIVE|PRESENT|REACTIVE|DETECTED|ABNORMAL)\b/.test(value)) return 0;
-            const graded = value.match(/^(\d+)\s*\+/);
-            if (graded) return Math.max(5, 30 - Number(graded[1]) * 5);
-            if (/^TRACE\b/.test(value)) return 30;
-            return 35;
-        };
-        const categories = [...distinct].sort(
-            (a, b) => categoryRank(a) - categoryRank(b) || distinct.indexOf(a) - distinct.indexOf(b)
-        );
-        const count = categories.length;
+    //     // Distinct categories, ordered so a "positive/present" reading sits above a
+    //     // "negative/absent" one -- a rising line then reads as a move toward the flagged result.
+    //     const distinct: string[] = [];
+    //     usable.forEach((value) => {
+    //         const key = categoryKey(value);
+    //         if (!distinct.includes(key)) distinct.push(key);
+    //     });
+    //     // Lower rank sits higher on the chart. Graded urine-analysis results (Trace, 1+, 2+ ...)
+    //     // are ranked by severity between the two poles, so protein going Trace -> 3+ draws as a
+    //     // rising line rather than landing in arbitrary first-seen order.
+    //     const categoryRank = (value: string) => {
+    //         if (/NOT DETECTED|\b(NEGATIVE|ABSENT|NIL|NORMAL)\b|NON ?REACTIVE/.test(value)) return 40;
+    //         if (/\b(POSITIVE|PRESENT|REACTIVE|DETECTED|ABNORMAL)\b/.test(value)) return 0;
+    //         const graded = value.match(/^(\d+)\s*\+/);
+    //         if (graded) return Math.max(5, 30 - Number(graded[1]) * 5);
+    //         if (/^TRACE\b/.test(value)) return 30;
+    //         return 35;
+    //     };
+    //     const categories = [...distinct].sort(
+    //         (a, b) => categoryRank(a) - categoryRank(b) || distinct.indexOf(a) - distinct.indexOf(b)
+    //     );
+    //     const count = categories.length;
 
-        const points = usable.map((value, i) => ({
-            x: xAt(i),
-            // Single category across every visit: a centred flat line, same as flat numerics.
-            y: count <= 1 ? height / 2 : padY + (plotH * categories.indexOf(categoryKey(value))) / (count - 1),
-        }));
+    //     const points = usable.map((value, i) => ({
+    //         x: xAt(i),
+    //         // Single category across every visit: a centred flat line, same as flat numerics.
+    //         y: count <= 1 ? height / 2 : padY + (plotH * categories.indexOf(categoryKey(value))) / (count - 1),
+    //     }));
 
-        return {
-            width,
-            height,
-            // Qualitative results carry no normal/borderline/critical grade, so they take the
-            // neutral brand hue instead of borrowing the clinical red/amber/green -- a
-            // "Positive" here is not automatically an abnormal finding (a pregnancy test, say).
-            color: REPORT_COLORS.secondary700,
-            points,
-            pointsAttr: points.map((p) => `${p.x},${p.y}`).join(" "),
-        };
-    };
+    //     return {
+    //         width,
+    //         height,
+    //         // Qualitative results carry no normal/borderline/critical grade, so they take the
+    //         // neutral brand hue instead of borrowing the clinical red/amber/green -- a
+    //         // "Positive" here is not automatically an abnormal finding (a pregnancy test, say).
+    //         color: REPORT_COLORS.secondary700,
+    //         points,
+    //         pointsAttr: points.map((p) => `${p.x},${p.y}`).join(" "),
+    //     };
+    // };
 
     // Drives the Clinical Alert Summary counts, Key Findings list, and Clinical Attention
     // Required section from the same row data already rendered in Detailed Lab Results --
@@ -1519,32 +1522,32 @@ const CommonReportView2 = ({
         };
     };
 
-    // One entry per test -- Health Snapshot renders exactly one row/sparkline per test,
-    // same as before. What's new is the points behind that sparkline: buildCompositeTestSeries
-    // averages every parameter on the panel into each visit's point (see its comment),
-    // instead of whichever single field the snapshot API happens to mirror onto the
-    // visit level, so a multi-parameter test's one line now speaks for the whole panel.
-    // Computed once and reused by hasSnapshotTrends, the row-count layout math, and the
-    // card render below, so all three agree on exactly what's being shown.
-    const snapshotTrendEntries = useMemo(
-        () =>
-            (visibleSnapshot?.tests || [])
-                .map((test) => ({ test, points: buildCompositeTestSeries(test) }))
-                .filter((entry) => entry.points.length > 1),
-        [visibleSnapshot]
-    );
+    // // One entry per test -- Health Snapshot renders exactly one row/sparkline per test,
+    // // same as before. What's new is the points behind that sparkline: buildCompositeTestSeries
+    // // averages every parameter on the panel into each visit's point (see its comment),
+    // // instead of whichever single field the snapshot API happens to mirror onto the
+    // // visit level, so a multi-parameter test's one line now speaks for the whole panel.
+    // // Computed once and reused by hasSnapshotTrends, the row-count layout math, and the
+    // // card render below, so all three agree on exactly what's being shown.
+    // const snapshotTrendEntries = useMemo(
+    //     () =>
+    //         (visibleSnapshot?.tests || [])
+    //             .map((test) => ({ test, points: buildCompositeTestSeries(test) }))
+    //             .filter((entry) => entry.points.length > 1),
+    //     [visibleSnapshot]
+    // );
 
-    // Health Snapshot only appears once the patient has genuine history: at least one
-    // test with results from 2+ distinct visits (after dedupe). First-time patients get
-    // no card at all -- not even a placeholder message.
-    const hasSnapshotTrends = snapshotTrendEntries.length > 0;
+    // // Health Snapshot only appears once the patient has genuine history: at least one
+    // // test with results from 2+ distinct visits (after dedupe). First-time patients get
+    // // no card at all -- not even a placeholder message.
+    // const hasSnapshotTrends = snapshotTrendEntries.length > 0;
 
     // Which summary cards exist, and how they get arranged, is decided entirely by this
     // patient's content volume -- see planSummaryLayout. The cards themselves never know
     // where they land: each renders at w-full and the column/band container sizes it.
     const summaryLayout = useMemo(() => {
         const findingsCount = clinicalSummary.findings.length;
-        const snapshotRows = snapshotTrendEntries.length;
+        // const snapshotRows = snapshotTrendEntries.length;
 
         const cards: SummaryCard[] = [
             {
@@ -1563,14 +1566,14 @@ const CommonReportView2 = ({
                 bandHeight: SUMMARY_CARD_CHROME_PX + Math.ceil(findingsCount / 2) * FINDING_ROW_PX,
             });
         }
-        if (hasSnapshotTrends) {
-            // Sparklines stretch horizontally, so a wider snapshot card is no shorter.
-            const height = SUMMARY_CARD_CHROME_PX + Math.max(1, snapshotRows) * SNAPSHOT_ROW_PX;
-            cards.push({ id: "snapshot", columnHeight: height, bandHeight: height });
-        }
+        // if (hasSnapshotTrends) {
+        //     // Sparklines stretch horizontally, so a wider snapshot card is no shorter.
+        //     const height = SUMMARY_CARD_CHROME_PX + Math.max(1, snapshotRows) * SNAPSHOT_ROW_PX;
+        //     cards.push({ id: "snapshot", columnHeight: height, bandHeight: height });
+        // }
 
         return planSummaryLayout(cards);
-    }, [clinicalSummary.findings.length, snapshotTrendEntries, hasSnapshotTrends]);
+    }, [clinicalSummary.findings.length]);
 
     const renderClinicalAlertCard = () => (
         <div
@@ -1701,61 +1704,62 @@ const CommonReportView2 = ({
         </div>
     );
 
-    const renderHealthSnapshotCard = () => (
-        <div
-            className="w-full rounded-xl p-2 flex flex-col gap-1.5"
-            style={{ border: `1px solid ${REPORT_COLORS.secondary200}` }}
-        >
-            <div className="flex items-center gap-2">
-                <span className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0" style={{ backgroundColor: REPORT_COLORS.secondary100 }}>
-                    <img src="/report/chart-bar/solid.png" alt="" className="w-4 h-4" crossOrigin="anonymous" />
-                </span>
-                <h3 className="text-xs font-bold uppercase" style={{ color: REPORT_COLORS.neutral800 }}>Health Snapshot</h3>
-            </div>
-            {healthSnapshotLoading ? (
-                <p className="text-[11px] italic px-1" style={{ color: REPORT_COLORS.neutral600 }}>Loading history...</p>
-            ) : (() => {
-                if (snapshotTrendEntries.length === 0) {
-                    return (
-                        <p className="text-[11px] italic px-1" style={{ color: REPORT_COLORS.neutral600 }}>
-                            {visibleSnapshot ? "No prior visit history for these tests yet." : "Trend data will appear here once available."}
-                        </p>
-                    );
-                }
-                return (
-                    <div className="flex flex-col gap-2 px-1">
-                        {snapshotTrendEntries.map(({ test, points }) => {
-                            const sparkline = buildTestSparkline(points);
-                            return (
-                                <div key={test.testName} className="flex items-center gap-2">
-                                    <p className="text-[10px] font-medium uppercase leading-snug flex-[0_0_42%] min-w-0" style={{ color: REPORT_COLORS.neutral800 }}>{test.testName}</p>
-                                    {sparkline ? (
-                                        <svg className="flex-1 min-w-0" height="24" viewBox={`0 0 ${sparkline.width} ${sparkline.height}`} preserveAspectRatio="none">
-                                            <polyline
-                                                points={sparkline.pointsAttr}
-                                                fill="none"
-                                                stroke={sparkline.color}
-                                                strokeWidth="2"
-                                                strokeLinecap="round"
-                                                strokeLinejoin="round"
-                                            />
-                                            {sparkline.points.map((p, i) => (
-                                                <circle key={i} cx={p.x} cy={p.y} r="2.5" fill={sparkline.color} />
-                                            ))}
-                                        </svg>
-                                    ) : (
-                                        <span className="flex-1 flex justify-center">
-                                            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: REPORT_COLORS.neutral600 }} />
-                                        </span>
-                                    )}
-                                </div>
-                            );
-                        })}
-                    </div>
-                );
-            })()}
-        </div>
-    );
+    // Health Snapshot is hidden for now -- uncomment to restore it.
+    // const renderHealthSnapshotCard = () => (
+    //     <div
+    //         className="w-full rounded-xl p-2 flex flex-col gap-1.5"
+    //         style={{ border: `1px solid ${REPORT_COLORS.secondary200}` }}
+    //     >
+    //         <div className="flex items-center gap-2">
+    //             <span className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0" style={{ backgroundColor: REPORT_COLORS.secondary100 }}>
+    //                 <img src="/report/chart-bar/solid.png" alt="" className="w-4 h-4" crossOrigin="anonymous" />
+    //             </span>
+    //             <h3 className="text-xs font-bold uppercase" style={{ color: REPORT_COLORS.neutral800 }}>Health Snapshot</h3>
+    //         </div>
+    //         {healthSnapshotLoading ? (
+    //             <p className="text-[11px] italic px-1" style={{ color: REPORT_COLORS.neutral600 }}>Loading history...</p>
+    //         ) : (() => {
+    //             if (snapshotTrendEntries.length === 0) {
+    //                 return (
+    //                     <p className="text-[11px] italic px-1" style={{ color: REPORT_COLORS.neutral600 }}>
+    //                         {visibleSnapshot ? "No prior visit history for these tests yet." : "Trend data will appear here once available."}
+    //                     </p>
+    //                 );
+    //             }
+    //             return (
+    //                 <div className="flex flex-col gap-2 px-1">
+    //                     {snapshotTrendEntries.map(({ test, points }) => {
+    //                         const sparkline = buildTestSparkline(points);
+    //                         return (
+    //                             <div key={test.testName} className="flex items-center gap-2">
+    //                                 <p className="text-[10px] font-medium uppercase leading-snug flex-[0_0_42%] min-w-0" style={{ color: REPORT_COLORS.neutral800 }}>{test.testName}</p>
+    //                                 {sparkline ? (
+    //                                     <svg className="flex-1 min-w-0" height="24" viewBox={`0 0 ${sparkline.width} ${sparkline.height}`} preserveAspectRatio="none">
+    //                                         <polyline
+    //                                             points={sparkline.pointsAttr}
+    //                                             fill="none"
+    //                                             stroke={sparkline.color}
+    //                                             strokeWidth="2"
+    //                                             strokeLinecap="round"
+    //                                             strokeLinejoin="round"
+    //                                         />
+    //                                         {sparkline.points.map((p, i) => (
+    //                                             <circle key={i} cx={p.x} cy={p.y} r="2.5" fill={sparkline.color} />
+    //                                         ))}
+    //                                     </svg>
+    //                                 ) : (
+    //                                     <span className="flex-1 flex justify-center">
+    //                                         <span className="w-2 h-2 rounded-full" style={{ backgroundColor: REPORT_COLORS.neutral600 }} />
+    //                                     </span>
+    //                                 )}
+    //                             </div>
+    //                         );
+    //                     })}
+    //                 </div>
+    //             );
+    //         })()}
+    //     </div>
+    // );
 
     const renderSummaryCard = (id: SummaryCardId) => {
         switch (id) {
@@ -1763,8 +1767,8 @@ const CommonReportView2 = ({
                 return renderClinicalAlertCard();
             case "findings":
                 return renderKeyFindingsCard();
-            case "snapshot":
-                return renderHealthSnapshotCard();
+            // case "snapshot":
+            //     return renderHealthSnapshotCard();
         }
     };
 
