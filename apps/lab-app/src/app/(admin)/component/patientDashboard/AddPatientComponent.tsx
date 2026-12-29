@@ -2,6 +2,7 @@ import { getDoctor } from '@/../services/doctorServices';
 import { getInsurance } from '@/../services/insuranceService';
 import { getPackage } from '@/../services/packageServices';
 import { addPatient, getPatient, searchPatientByPhone } from '@/../services/patientServices';
+import { savePregnancyAadhaar, uploadAadhaarDocument, uploadPaymentScreenshot } from '@/../services/patientDocumentServices';
 import { getTests } from '@/../services/testService';
 import { useLabs } from '@/context/LabContext';
 import { patientSchema } from '@/schema/patientScheamData';
@@ -19,8 +20,10 @@ import PatientBilling from './component/PatientBilling';
 import PatientFrom from './component/PatientFrom';
 import PatientTestPackage from './component/PatientTestPackage';
 import PatientVisit from './component/PatientVisit';
+import PregnancyDetails, { emptyPregnancyInfo, PregnancyInfo } from './component/PregnancyDetails';
 import { Gender, DiscountReason } from '@/types/patient/patient';
 import useAuthStore from '@/context/userStore';
+import { isPregnancyTestName } from '@/utils/pregnancyTest';
 import { requestWhatsAppBill } from '@/lib/whatsapp/whatsappReportBus';
 
 
@@ -104,6 +107,26 @@ const AddPatientComponent = ({ setAddPatientModal, setAddUpdatePatientListVist, 
   const [isGlobalDiscountHidden, setIsGlobalDiscountHidden] = useState<boolean>(false);
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
   const [forceFormValidation, setForceFormValidation] = useState<boolean>(false);
+  // Kept outside newPatient so that Aadhaar details and files are never part of the add-patient request
+  const [pregnancyInfo, setPregnancyInfo] = useState<PregnancyInfo>(emptyPregnancyInfo);
+  const [paymentScreenshot, setPaymentScreenshot] = useState<File | null>(null);
+
+  const hasPregnancyTest = selectedTests.some((test) => isPregnancyTestName(test.name))
+    || selectedPackages.some((pkg) =>
+      isPregnancyTestName(pkg.packageName) || pkg.tests.some((test) => isPregnancyTestName(test.name)));
+  // Aadhaar is mandatory for these. Male patients are excluded as the backend rejects them
+  const isPregnancyPatient = hasPregnancyTest && newPatient.gender !== Gender.Male;
+  const isUpiPayment = newPatient.visit?.billing?.paymentMethod === PaymentMethod.UPI
+    || newPatient.visit?.billing?.paymentMethod === PaymentMethod.UPI_CASH;
+
+  // Removing the pregnancy test (or changing gender to male) discards what was entered for it
+  useEffect(() => {
+    if (!isPregnancyPatient) setPregnancyInfo(emptyPregnancyInfo);
+  }, [isPregnancyPatient]);
+
+  useEffect(() => {
+    if (!isUpiPayment) setPaymentScreenshot(null);
+  }, [isUpiPayment]);
 
   useEffect(() => {
     if (!currentLab || !currentLab.id) {
@@ -505,7 +528,9 @@ const AddPatientComponent = ({ setAddPatientModal, setAddUpdatePatientListVist, 
   };
 
   const handlePatientSelect = (selectedPatient: Patient) => {
-
+    // Never carry one patient's Aadhaar details over to another
+    setPregnancyInfo(emptyPregnancyInfo);
+    setPaymentScreenshot(null);
     setNewPatient({
       ...newPatient,
       firstName: selectedPatient.firstName,
@@ -532,6 +557,8 @@ const AddPatientComponent = ({ setAddPatientModal, setAddUpdatePatientListVist, 
     setSelectedPackages([]);
     setSelectedCategory('');
     setSearchTestTerm('');
+    setPregnancyInfo(emptyPregnancyInfo);
+    setPaymentScreenshot(null);
 
     // Reset the patient state to initial values
     setNewPatient({
@@ -626,6 +653,12 @@ const AddPatientComponent = ({ setAddPatientModal, setAddUpdatePatientListVist, 
         toast.error('Please select at least one test or package.');
         return;
       }
+      if (isPregnancyPatient && pregnancyInfo.aadhaarNumber.length !== 12) {
+        setForceFormValidation(true);
+        toast.error('Please enter a valid 12-digit Aadhaar number.');
+        return;
+      }
+      setForceFormValidation(false);
       setCurrentStep(3);
     } else {
       handleAddPatient();
@@ -634,6 +667,39 @@ const AddPatientComponent = ({ setAddPatientModal, setAddUpdatePatientListVist, 
 
   const handleGoBack = () => {
     if (currentStep > 1) setCurrentStep((prev) => (prev - 1) as 1 | 2 | 3);
+  };
+
+  // Runs after the patient is saved, as both uploads need ids from that response. A failure here
+  // must not be reported as a failed registration: submitting again would bill the patient twice.
+  const uploadRegistrationDocuments = async (labId: number, patientId?: number, billingId?: number) => {
+    const uploads: Promise<void>[] = [];
+
+    if (isPregnancyPatient) {
+      uploads.push((async () => {
+        if (!patientId) throw new Error('Aadhaar details were not saved.');
+        await savePregnancyAadhaar(labId, patientId, pregnancyInfo.aadhaarNumber);
+        if (pregnancyInfo.aadhaarFile) {
+          await uploadAadhaarDocument(labId, patientId, pregnancyInfo.aadhaarFile);
+        }
+      })());
+    }
+
+    if (isUpiPayment && paymentScreenshot) {
+      uploads.push((async () => {
+        if (!billingId) throw new Error('Payment screenshot was not uploaded.');
+        await uploadPaymentScreenshot(labId, billingId, paymentScreenshot);
+      })());
+    }
+
+    const results = await Promise.allSettled(uploads);
+    results.forEach((result) => {
+      if (result.status === 'rejected') {
+        toast.error(
+          `Patient was registered, but: ${(result.reason as Error).message} Upload it again from Edit Patient.`,
+          { autoClose: false }
+        );
+      }
+    });
   };
 
   const handleAddPatient = async () => {
@@ -835,7 +901,13 @@ const AddPatientComponent = ({ setAddPatientModal, setAddUpdatePatientListVist, 
         }
       };
 
+      if (isPregnancyPatient && pregnancyInfo.aadhaarNumber.length !== 12) {
+        toast.error('Please enter a valid 12-digit Aadhaar number.');
+        return;
+      }
+
       const response = await addPatient(labId, patientData);
+
       setPatientDetails(response.data);
 
       if (response.status === 'success') {
@@ -843,6 +915,7 @@ const AddPatientComponent = ({ setAddPatientModal, setAddUpdatePatientListVist, 
         // Bill settled in full at the counter: send it to the patient on WhatsApp. The dispatcher
         // re-fetches the bill and sends only if it really is fully paid, so a part payment is a no-op.
         requestWhatsAppBill(response.data?.visit?.visitId, 'visit-registered');
+        await uploadRegistrationDocuments(labId, response.data?.id, response.data?.visit?.billing?.billingId);
         handleClearPatient();
         setAddUpdatePatientListVist(!addUpdatePatientListVist);
         setAddPatientModal(false);
@@ -860,6 +933,7 @@ const AddPatientComponent = ({ setAddPatientModal, setAddUpdatePatientListVist, 
   if (!tests || !packages || !doctors || !insurances || !currentLab?.id) {
     return <Loader type="progress" fullScreen={true} text='Loading...' />;
   }
+
   if (loading) {
     return <Loader type="progress" fullScreen={true} text='Adding Patient...' />;
   }
@@ -978,7 +1052,14 @@ const AddPatientComponent = ({ setAddPatientModal, setAddUpdatePatientListVist, 
       {/* ── Step 2: Test & Package Selection ── */}
       {currentStep === 2 && (
         <div className="flex gap-5 items-start">
-          <div className="flex-1 min-w-0">
+          <div className="flex-1 min-w-0 space-y-3">
+            {isPregnancyPatient && (
+              <PregnancyDetails
+                value={pregnancyInfo}
+                onChange={setPregnancyInfo}
+                showError={forceFormValidation}
+              />
+            )}
             <PatientTestPackage
               tests={tests}
               packages={packages}
@@ -1122,6 +1203,8 @@ const AddPatientComponent = ({ setAddPatientModal, setAddUpdatePatientListVist, 
               newPatient={newPatient}
               handleChange={handleChange}
               isGlobalDiscountHidden={isGlobalDiscountHidden}
+              paymentScreenshot={paymentScreenshot}
+              onPaymentScreenshotChange={setPaymentScreenshot}
             />
           </div>
 

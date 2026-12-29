@@ -17,6 +17,7 @@ import {
 import { Package } from '@/types/package/package';
 import { TestList } from '@/types/test/testlist';
 import Decimal from 'decimal.js';
+import FileUploadField from './FileUploadField';
 
 interface PatientBillingProps {
   newPatient: Patient;
@@ -27,6 +28,9 @@ interface PatientBillingProps {
   setSelectedTests: React.Dispatch<React.SetStateAction<TestList[]>>;
   isGlobalDiscountHidden?: boolean;
   onCollectedAmountChange?: (hasCollectedAmount: boolean) => void;
+  paymentScreenshot?: File | null;
+  /** The screenshot upload is shown only when this is given */
+  onPaymentScreenshotChange?: (file: File | null) => void;
 }
 
 interface GetSafeDecimal {
@@ -70,6 +74,8 @@ const PatientBilling = ({
   setSelectedTests,
   isGlobalDiscountHidden,
   onCollectedAmountChange,
+  paymentScreenshot = null,
+  onPaymentScreenshotChange,
 }: PatientBillingProps) => {
   const totalAmount = getSafeDecimal(newPatient?.visit?.billing?.totalAmount);
   const discount = getSafeDecimal(newPatient?.visit?.billing?.discount);
@@ -924,6 +930,18 @@ const PatientBilling = ({
             </div>
           )}
         </div>
+
+        {onPaymentScreenshotChange &&
+          (paymentMethod === PaymentMethod.UPI || paymentMethod === PaymentMethod.UPI_CASH) && (
+            <div className="md:w-1/2">
+              <FileUploadField
+                label="UPI Payment Screenshot (optional)"
+                file={paymentScreenshot}
+                onChange={onPaymentScreenshotChange}
+                acceptedTypes={['image/jpeg', 'image/png']}
+              />
+            </div>
+          )}
       </div>
     </section>
   );

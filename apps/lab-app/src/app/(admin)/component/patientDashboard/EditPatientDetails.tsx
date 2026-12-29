@@ -18,10 +18,12 @@ import Button from '../common/Button';
 import Loader from '../common/Loader';
 import ConfirmationDialog from '../common/ConfirmationDialog';
 import PatientBilling from './component/PatientBilling';
+import PatientDocuments from './component/PatientDocuments';
 import PatientTestPackage from './component/PatientTestPackage';
 import PatientVisit from './component/PatientVisit';
 import PatientForm from './component/PatientFrom';
 import useAuthStore from '@/context/userStore';
+import { isPregnancyTestName } from '@/utils/pregnancyTest';
 
 enum Gender {
   Male = 'male',
@@ -65,6 +67,8 @@ const EditPatientDetails = ({ setEditPatientDetailsModal, editPatientDetails, se
   const [showConfirmDialog, setShowConfirmDialog] = useState<boolean>(false);
   const { currentLab, setPatientDetails, refreshDocterList } = useLabs();
   const { user: loginedUser } = useAuthStore();
+  // null until the Aadhaar lookup has answered
+  const [isAadhaarSaved, setIsAadhaarSaved] = useState<boolean | null>(null);
   const [editedPatient, setEditedPatient] = useState<Patient>({
     id: 0,
     firstName: '',
@@ -517,6 +521,16 @@ const EditPatientDetails = ({ setEditPatientDetailsModal, editPatientDetails, se
     }
   }, []);
 
+  const hasPregnancyTest = selectedTests.some((test) => isPregnancyTestName(test.name))
+    || selectedPackages.some((pkg) =>
+      isPregnancyTestName(pkg.packageName) || pkg.tests.some((test) => isPregnancyTestName(test.name)));
+  const isMale = editedPatient.gender?.toLowerCase() === Gender.Male;
+  const isPregnancyPatient = hasPregnancyTest && !isMale;
+  const isUpiPayment = [
+    editedPatient.visit?.billing?.paymentMethod,
+    ...(editedPatient.visit?.billing?.transactions || []).map((transaction) => transaction.payment_method),
+  ].some((method) => method === PaymentMethod.UPI || method === PaymentMethod.UPI_CASH);
+
   const handleUpdatePatientClick = () => {
     setShowConfirmDialog(true);
   };
@@ -591,6 +605,10 @@ const EditPatientDetails = ({ setEditPatientDetailsModal, editPatientDetails, se
       }
       if (editedPatient.visit.testIds.length === 0 && editedPatient.visit.packageIds.length === 0) {
         toast.error('Please select at least one test or package.');
+        return;
+      }
+      if (isPregnancyPatient && isAadhaarSaved === false) {
+        toast.error('Save the Aadhaar number under Documents before updating.');
         return;
       }
 
@@ -799,6 +817,16 @@ const EditPatientDetails = ({ setEditPatientDetailsModal, editPatientDetails, se
         setSelectedTests={setSelectedTests}
         isGlobalDiscountHidden={isGlobalDiscountHidden}
         onCollectedAmountChange={setHasCollectedAmount}
+      />
+
+      <PatientDocuments
+        labId={currentLab.id}
+        patientId={editPatientDetails?.id}
+        billingId={editPatientDetails?.visit?.billing?.billingId}
+        isPregnancyPatient={isPregnancyPatient}
+        isMale={isMale}
+        isUpiPayment={isUpiPayment}
+        onAadhaarSavedChange={setIsAadhaarSaved}
       />
 
       <div className="flex justify-end gap-2 mt-3 pt-3 border-t border-gray-100">
