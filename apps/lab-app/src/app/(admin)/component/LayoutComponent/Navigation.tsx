@@ -86,6 +86,7 @@ const baseNavigation: BaseNavigationItem[] = [
     allowedRoles: ["SUPERADMIN", "ADMIN"],
     children: [
       { name: "Manage Members", href: "/dashboard/technicians", icon: ClipboardListIcon },
+      { name: "Area Managers", href: "/dashboard/area-managers", icon: UsersIcon, allowedRoles: ["SUPERADMIN"] },
     ],
   },
   // SUPERADMIN is excluded: they already have "Profile" under Settings.
