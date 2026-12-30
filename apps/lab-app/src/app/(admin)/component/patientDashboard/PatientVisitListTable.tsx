@@ -2,7 +2,7 @@ import { getAllPatientVisitsByDateRangeoflab } from '@/../services/patientServic
 import { useLabs } from '@/context/LabContext';
 import { Patient, VisitType } from '@/types/patient/patient';
 import { DATE_FILTER_OPTIONS, DateFilterOption, formatDateForAPI, getDateRange } from '@/utils/dateUtils';
-import { Edit, Plus, Search } from 'lucide-react';
+import { Edit, Paperclip, Plus, Search } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { FaFilterCircleXmark } from "react-icons/fa6";
@@ -20,6 +20,8 @@ import CancelPatient from './CancelPatient';
 import DuePayment from './DuePayment';
 import CancellationDetailsModal from './CancellationDetailsModal';
 import useAuthStore from '@/context/userStore';
+import PatientDocumentsView from './component/PatientDocumentsView';
+import { useDocumentAvailability } from './component/useDocumentAvailability';
 
 enum VisitStatus {
   PENDING = 'Pending',
@@ -115,6 +117,17 @@ const PatientVisitListTable: React.FC<PatientVisitListTableProps> = ({ onAddPati
   const [duePaymentModal, setDuePaymentModal] = useState<boolean>(false);
   const [cancellationDetailsModal, setCancellationDetailsModal] = useState<boolean>(false);
   const [hasCustomDateInteraction, setHasCustomDateInteraction] = useState<boolean>(false);
+
+  const [documentsPatient, setDocumentsPatient] = useState<Patient | null>(null);
+  // The backend allows only these roles to view documents
+  const documents = useDocumentAvailability(
+    currentLab?.id,
+    patientList,
+    isAdmin || isSuperAdmin || isDeskRole,
+    // Documents can be added while editing, so check again when the editor closes
+    editPatientDetailsModal
+  );
+  const documentsAvailability = documents[documentsPatient?.visit?.visitId ?? 0];
 
   // Debounce the search box so we don't hit the server on every keystroke
   useEffect(() => {
@@ -585,6 +598,15 @@ const PatientVisitListTable: React.FC<PatientVisitListTableProps> = ({ onAddPati
 
         return (
           <div className="inline-flex items-center gap-2">
+            {(documents[row?.visit?.visitId ?? 0]?.aadhaar || documents[row?.visit?.visitId ?? 0]?.payment) && (
+              <button
+                onClick={() => setDocumentsPatient(row)}
+                className="flex h-[28px] w-[28px] items-center border border-secondary-500 justify-center rounded-full text-secondary-600 hover:bg-secondary-50 transition-colors"
+                title="View Documents"
+              >
+                <Paperclip size={12} />
+              </button>
+            )}
             {!isCancelled && isReportPending && (
               <>
                 <button
@@ -903,6 +925,23 @@ const PatientVisitListTable: React.FC<PatientVisitListTableProps> = ({ onAddPati
         )}
       </NewModal>
 
+
+      <NewModal
+        isOpen={!!documentsPatient}
+        onClose={() => setDocumentsPatient(null)}
+        title={`Documents: ${documentsPatient?.firstName ?? ''} ${documentsPatient?.lastName ?? ''} (${documentsPatient?.visit?.visitCode || documentsPatient?.visit?.visitId || ''})`}
+        modalClassName="max-w-3xl"
+      >
+        {documentsPatient && currentLab?.id && (
+          <PatientDocumentsView
+            labId={currentLab.id}
+            patientId={documentsPatient.id}
+            billingId={documentsPatient.visit?.billing?.billingId}
+            showAadhaar={!!documentsAvailability?.aadhaar}
+            showPayment={!!documentsAvailability?.payment}
+          />
+        )}
+      </NewModal>
 
       <CancelPatient
         isOpen={deletePatientModal}

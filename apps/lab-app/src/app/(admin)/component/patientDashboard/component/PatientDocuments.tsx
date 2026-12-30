@@ -10,6 +10,7 @@ import {
 import React, { useCallback, useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
 import FileUploadField, { UploadFieldStatus } from './FileUploadField';
+import { openFreshLink } from './openFreshLink';
 
 interface PatientDocumentsProps {
   labId: number;
@@ -27,23 +28,6 @@ interface Selection {
   file: File;
   status: UploadFieldStatus;
 }
-
-// The links are signed and expire, so fetch a fresh one on each click. The tab is opened before the
-// request, otherwise the browser blocks it as a pop-up.
-const openFreshLink = async (getUrl: () => Promise<string | null | undefined>) => {
-  const tab = window.open('', '_blank');
-  try {
-    const url = await getUrl();
-    if (!url) throw new Error('The document is no longer available.');
-    if (tab) {
-      tab.opener = null;
-      tab.location.href = url;
-    }
-  } catch (error) {
-    tab?.close();
-    toast.error((error as Error).message);
-  }
-};
 
 // Unlike the rest of the edit form, documents are saved as soon as they are chosen
 const PatientDocuments = ({
